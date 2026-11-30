@@ -1,4 +1,3 @@
-import { useParams } from "react-router-dom";
 import { auditLog, eventColors } from "../data/demo.js";
 
 function DownloadIcon() {
@@ -10,7 +9,6 @@ function DownloadIcon() {
 }
 
 export default function AuditLog() {
-  const { id } = useParams();
 
   return (
     <div className="p-8">

@@ -1,5 +1,6 @@
-import { useState, useEffect } from "react";
-import { useParams, useNavigate } from "react-router-dom";
+import { useState } from "react";
+import { useNavigate } from "react-router-dom";
+import Modal from "../components/Modal.jsx";
 
 function CheckIcon({ done }) {
   if (done)
@@ -46,9 +47,11 @@ const activityLog = [
 ];
 
 export default function DraftProgress() {
-  const { id } = useParams();
   const navigate = useNavigate();
   const [contextAnswer, setContextAnswer] = useState("");
+  const [contextOpen, setContextOpen] = useState(false);
+  // false = plain question (variant A); true = with reviewer comments (variant B)
+  const [withComments, setWithComments] = useState(false);
 
   return (
     <div className="p-8">
@@ -84,7 +87,6 @@ export default function DraftProgress() {
               {steps.map((step, i) => {
                 const isDone = i < 2;
                 const isActive = i === 2;
-                const isWaiting = i > 2;
                 return (
                   <div key={step.id} className="flex items-start gap-3">
                     {isDone ? <CheckIcon done /> : isActive ? <SpinnerIcon /> : <CheckIcon done={false} />}
@@ -100,48 +102,29 @@ export default function DraftProgress() {
             </div>
           </div>
 
-          {/* Context needed card */}
-          <div className="rounded-xl border border-gray-200 bg-white p-6">
-            <div className="flex items-center justify-between mb-4">
-              <h2 className="font-semibold text-gray-900">Context needed: Equation 1</h2>
-              <span className="text-xs text-gray-500 bg-gray-100 rounded px-2 py-0.5">Page 5</span>
-            </div>
-
-            {/* Equation display */}
-            <div className="rounded-lg bg-gray-50 border border-gray-200 p-4 mb-4">
-              <div className="text-xs text-blue-700 font-medium mb-2">Equation 1 · Page 5</div>
-              <div className="text-lg font-semibold text-gray-900 font-mono leading-relaxed">
-                6CO₂ + 6H₂O + light →
-                <br />
-                C₆H₁₂O₆ + 6O₂
+          {/* Context needed — opens as a dialog */}
+          <div className="rounded-xl border border-yellow-200 bg-yellow-50 p-6">
+            <div className="flex items-center justify-between">
+              <div>
+                <h2 className="font-semibold text-gray-900">Context needed: Equation 1</h2>
+                <p className="text-xs text-gray-600 mt-0.5">
+                  The conversion paused on page 5. Open the question to resume.
+                </p>
               </div>
-            </div>
-
-            <p className="text-sm text-gray-700 mb-4">
-              The oxygen subscript is unclear in the scan. Does the product read "6O₂" (six oxygen molecules)?
-            </p>
-
-            <textarea
-              value={contextAnswer}
-              onChange={(e) => setContextAnswer(e.target.value)}
-              placeholder="Type your answer here…"
-              className="w-full rounded-lg border border-gray-300 px-4 py-2.5 text-sm text-gray-700 mb-4 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500 resize-none"
-              rows={2}
-            />
-
-            <div className="flex gap-3">
-              <button
-                onClick={() => navigate(`/review/week4-photosynthesis`)}
-                className="rounded-lg bg-blue-900 px-5 py-2 text-sm font-semibold text-white hover:bg-blue-800 transition-colors"
-              >
-                Add context &amp; resume
-              </button>
-              <button
-                onClick={() => navigate(`/review/week4-photosynthesis`)}
-                className="rounded-lg border border-gray-300 px-5 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 transition-colors"
-              >
-                Continue; flag for review
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => { setWithComments(false); setContextOpen(true); }}
+                  className="rounded-lg bg-blue-900 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800 transition-colors"
+                >
+                  Open question
+                </button>
+                <button
+                  onClick={() => { setWithComments(true); setContextOpen(true); }}
+                  className="rounded-lg border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 transition-colors"
+                >
+                  With comments
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -182,6 +165,61 @@ export default function DraftProgress() {
           </div>
         </div>
       </div>
+
+      {/* Context needed dialog (variants A/B) */}
+      <Modal open={contextOpen} onClose={() => setContextOpen(false)} maxWidth="max-w-md">
+        <div className="flex items-start justify-between mb-4">
+          <h2 className="text-lg font-semibold text-gray-900">Context needed: Equation 1</h2>
+          <span className="rounded bg-blue-50 px-2 py-0.5 text-xs font-medium text-blue-700">Page 5</span>
+        </div>
+
+        <div className="rounded-lg bg-gray-50 border border-gray-200 p-4 mb-4">
+          <div className="text-xs text-blue-700 font-medium mb-2">Equation 1 · Page 5</div>
+          <div className="text-lg font-semibold text-gray-900 font-mono leading-relaxed">
+            6CO₂ + 6H₂O + light →
+            <br />
+            C₆H₁₂O₆ + 6O₂
+          </div>
+        </div>
+
+        <p className="text-sm text-gray-700 mb-4">
+          The oxygen subscript is unclear in the scan. Does the product read “6O₂” (six oxygen molecules)?
+        </p>
+
+        {withComments ? (
+          <>
+            <div className="text-center text-sm font-semibold text-gray-700 mb-2">Comments:</div>
+            <textarea
+              value={contextAnswer}
+              onChange={(e) => setContextAnswer(e.target.value)}
+              rows={3}
+              className="w-full rounded-lg border border-gray-300 px-4 py-2.5 text-sm text-gray-700 mb-4 focus:border-blue-500 focus:outline-none resize-none"
+              placeholder="All changes are bad, redo."
+            />
+            <button
+              onClick={() => navigate(`/review/week4-photosynthesis`)}
+              className="rounded-lg bg-blue-900 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-800 transition-colors"
+            >
+              Add context &amp; resume
+            </button>
+          </>
+        ) : (
+          <div className="flex justify-center gap-3">
+            <button
+              onClick={() => navigate(`/review/week4-photosynthesis`)}
+              className="rounded-lg bg-blue-900 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-800 transition-colors"
+            >
+              Add context &amp; resume
+            </button>
+            <button
+              onClick={() => navigate(`/review/week4-photosynthesis`)}
+              className="rounded-lg border border-gray-300 px-5 py-2.5 text-sm font-medium text-gray-700 hover:bg-gray-50 transition-colors"
+            >
+              Continue
+            </button>
+          </div>
+        )}
+      </Modal>
     </div>
   );
 }

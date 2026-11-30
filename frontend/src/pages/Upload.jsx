@@ -43,11 +43,12 @@ export default function Upload() {
 
   const handleGenerate = () => {
     if (!course) return;
-    navigate("/draft-progress/week4-photosynthesis");
+    navigate("/edit/week4-photosynthesis");
   };
 
   return (
-    <div className="p-8 max-w-2xl">
+    <div className="p-8">
+      <div className="mx-auto max-w-3xl">
       <h1 className="text-2xl font-bold text-gray-900 mb-6">Upload file(s)</h1>
 
       <div className="rounded-xl border border-gray-200 bg-white p-6 flex flex-col gap-5">
@@ -141,6 +142,7 @@ export default function Upload() {
             Generate draft
           </button>
         </div>
+      </div>
       </div>
     </div>
   );

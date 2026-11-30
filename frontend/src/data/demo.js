@@ -1,9 +1,12 @@
 // Demo data for AccessPath UI
 
 export const courses = [
-  { id: "biol11000", name: "Fundamentals of Biology", code: "BIOL 11000", documentCount: 12 },
-  { id: "chm11500", name: "General Chemistry", code: "CHM 11500", documentCount: 8 },
-  { id: "stat30100", name: "Introduction to Statistics", code: "STAT 30100", documentCount: 6 },
+  { id: "biol11000", name: "Fundamentals of Biology", code: "BIOL 11000", documentCount: 12,
+    stats: { total: 12, awaitingReview: 3, published: 8 } },
+  { id: "chm11500", name: "General Chemistry", code: "CHM 11500", documentCount: 8,
+    stats: { total: 0, awaitingReview: 0, published: 0 } },
+  { id: "stat30100", name: "Introduction to Statistics", code: "STAT 30100", documentCount: 6,
+    stats: { total: 0, awaitingReview: 0, published: 0 } },
 ];
 
 export const documents = [
@@ -220,6 +223,37 @@ export const reviewQueueItems = [
     status: "flagged",
     assignee: "TA Name",
     action: "Resolve flag",
+  },
+];
+
+// Document-level review queue (wireframe: whole documents reviewed before publish).
+export const reviewQueueDocuments = [
+  {
+    id: "week4-photosynthesis",
+    fileType: "PDF",
+    title: "Week 4 — Photosynthesis",
+    meta: "BIOL 11000 · 12 pages · Draft v1",
+    checks: "2 checks: equation narration (p. 5) and figure description (p. 6).",
+    status: "awaiting_review",
+    assignee: "TA Name",
+  },
+  {
+    id: "lab-safety",
+    fileType: "VID",
+    title: "Lab safety demonstration",
+    meta: "BIOL 11000 · Video transcript · Draft v1",
+    checks: "1 check: captions and spoken safety instruction, 02:14–02:38.",
+    status: "awaiting_review",
+    assignee: "Instructor Name",
+  },
+  {
+    id: "lab3-enzyme",
+    fileType: "PDF",
+    title: "Lab 3 — Enzyme activity",
+    meta: "BIOL 11000 · Page 4 flagged · Draft v1",
+    checks: "1 flag: temperature axis units are missing from the figure description.",
+    status: "flagged",
+    assignee: "TA Name",
   },
 ];
 

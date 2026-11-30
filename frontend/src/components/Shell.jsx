@@ -23,13 +23,6 @@ function QueueIcon() {
     </svg>
   );
 }
-function AuditIcon() {
-  return (
-    <svg width="16" height="16" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-      <path strokeLinecap="round" strokeLinejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
-    </svg>
-  );
-}
 function ChevronDown() {
   return (
     <svg width="14" height="14" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
@@ -41,6 +34,20 @@ function UserIcon() {
   return (
     <svg width="18" height="18" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
       <path strokeLinecap="round" strokeLinejoin="round" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
+    </svg>
+  );
+}
+function ProfileIcon() {
+  return (
+    <svg width="16" height="16" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+      <path strokeLinecap="round" strokeLinejoin="round" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
+    </svg>
+  );
+}
+function LogoutIcon() {
+  return (
+    <svg width="16" height="16" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+      <path strokeLinecap="round" strokeLinejoin="round" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" />
     </svg>
   );
 }
@@ -97,13 +104,21 @@ export default function Shell({ children }) {
         </div>
 
         <div className="ml-auto flex items-center gap-3">
-          <div className="text-right">
-            <div className="text-sm font-semibold text-gray-900 leading-tight">Instructor Name</div>
-            <div className="text-xs text-gray-500">University</div>
-          </div>
-          <div className="flex h-9 w-9 items-center justify-center rounded-full border-2 border-gray-300 bg-gray-100 text-gray-600">
-            <UserIcon />
-          </div>
+          <button
+            onClick={() => navigate("/login")}
+            className="flex items-center gap-1.5 rounded-lg border border-gray-300 px-3 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-50 transition-colors"
+          >
+            <LogoutIcon /> Log out
+          </button>
+          <Link to="/profile" className="flex items-center gap-3 rounded-lg px-1 py-1 hover:bg-gray-50 transition-colors" aria-label="Open profile and courses">
+            <div className="text-right">
+              <div className="text-sm font-semibold text-gray-900 leading-tight">Instructor Name</div>
+              <div className="text-xs text-gray-500">University</div>
+            </div>
+            <div className="flex h-9 w-9 items-center justify-center rounded-full border-2 border-gray-300 bg-gray-100 text-gray-600">
+              <UserIcon />
+            </div>
+          </Link>
         </div>
       </header>
 
@@ -113,7 +128,7 @@ export default function Shell({ children }) {
           {navItem("/upload", <UploadIcon />, "Upload new")}
           {navItem("/documents", <DocsIcon />, "All documents")}
           {navItem("/review-queue", <QueueIcon />, "Human review queue")}
-          {navItem("/audit-history", <AuditIcon />, "Audit history")}
+          {navItem("/profile", <ProfileIcon />, "Profile & courses")}
 
           <div className="mt-4 px-3 pt-3 border-t border-gray-100">
             <button className="flex items-center justify-between w-full text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">

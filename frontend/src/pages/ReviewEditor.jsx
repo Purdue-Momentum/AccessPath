@@ -1,13 +1,7 @@
 import { useState } from "react";
-import { useParams, useNavigate, Link } from "react-router-dom";
+import { useParams, useNavigate } from "react-router-dom";
+import Modal from "../components/Modal.jsx";
 
-function EditIcon() {
-  return (
-    <svg width="16" height="16" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-      <path strokeLinecap="round" strokeLinejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
-    </svg>
-  );
-}
 function CheckIcon() {
   return (
     <svg width="14" height="14" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
@@ -37,244 +31,329 @@ function ChevronRight() {
   );
 }
 
-const initialEquationText = `Six molecules of carbon dioxide and six molecules of water, with light energy, produce one molecule of glucose and six molecules of oxygen.`;
-const initialFigureText = `Line graph of photosynthesis rate against light intensity. The rate increases as light intensity rises, then levels off at high intensity as another factor becomes limiting.`;
+const selectedPassage =
+  "Six molecules of carbon dioxide and six molecules of water, with light energy, produce one molecule of glucose and six molecules of oxygen.";
 
 export default function ReviewEditor() {
   const { id } = useParams();
   const navigate = useNavigate();
-  const [equationText, setEquationText] = useState(initialEquationText);
-  const [figureText, setFigureText] = useState(initialFigureText);
-  const [activeSection, setActiveSection] = useState("equation");
-  const [reviewerComment, setReviewerComment] = useState(
-    "Reviewed complete draft and both piece checks. Approved v2 for student access."
-  );
+  const [approvalNote, setApprovalNote] = useState("");
+  const [flagComment, setFlagComment] = useState("");
   const [approved, setApproved] = useState(false);
-  const [saved, setSaved] = useState(false);
+  const [flagModalOpen, setFlagModalOpen] = useState(false);
+  const [newFlagComment, setNewFlagComment] = useState("");
+  const [activityOpen, setActivityOpen] = useState(false);
+  const [activityTab, setActivityTab] = useState("audit");
+  const [regenComment, setRegenComment] = useState("");
 
-  const handleSave = () => {
-    setSaved(true);
-    setTimeout(() => setSaved(false), 2000);
-  };
+  const docId = id || "week4-photosynthesis";
 
   const handleApprove = () => {
     setApproved(true);
-    setTimeout(() => navigate(`/approved/${id || "week4-photosynthesis"}`), 800);
+    setTimeout(() => navigate(`/approved/${docId}`), 700);
   };
 
   return (
-    <div className="flex flex-col h-full">
-      {/* Sub-header */}
-      <div className="flex-shrink-0 border-b border-gray-200 bg-white px-6 py-3">
+    <div className="flex-1 overflow-y-auto bg-gray-50">
+      <div className="mx-auto max-w-6xl px-6 py-6">
+        {/* Header */}
         <div className="text-xs text-blue-700 font-medium mb-1">BIOL 11000 · Fundamentals of Biology</div>
         <div className="flex items-start justify-between">
           <div>
-            <h1 className="text-2xl font-bold text-gray-900">Review accessible draft</h1>
-            <p className="text-xs text-gray-500">
+            <h1 className="text-3xl font-bold text-gray-900">Review before publish</h1>
+            <p className="text-xs text-gray-500 mt-1">
               Week 4 — Photosynthesis · BIOL 11000 · Draft v2 · Oct 17, 2026, 09:42 EDT
             </p>
+            <p className="text-xs text-gray-500">Professor / instructor access only · Edited by TA Name</p>
           </div>
-          <span className="rounded-full border border-yellow-300 bg-yellow-50 px-3 py-1 text-xs font-semibold text-yellow-800">
-            Awaiting final approval
-          </span>
+          <div className="flex flex-col items-end gap-1">
+            <span className="rounded-full bg-blue-100 px-3 py-1 text-xs font-semibold text-blue-800">
+              Awaiting final approval
+            </span>
+            <span className="text-xs text-gray-400">All changes saved · 09:38 EDT</span>
+            <button
+              onClick={() => setActivityOpen((v) => !v)}
+              className="mt-1 text-xs font-medium text-blue-700 hover:underline"
+            >
+              {activityOpen ? "Hide activity" : "View activity"}
+            </button>
+          </div>
         </div>
-        <div className="flex items-center justify-between mt-2">
-          <p className="text-xs text-gray-500">Reviewing as [Instructor name] · Edited by [TA name]</p>
-          <p className="text-xs text-gray-400">
-            {saved ? "✓ All changes saved" : "All changes saved · 09:38 EDT"}
-          </p>
-        </div>
-      </div>
 
-      {/* Three-column editor */}
-      <div className="flex flex-1 min-h-0 gap-0">
-        {/* Left: Original file */}
-        <div className="w-72 flex-shrink-0 border-r border-gray-200 overflow-y-auto p-5">
-          <div className="flex items-center justify-between mb-3">
+        {/* Instructor approval bar */}
+        <div className="mt-5 rounded-xl border border-gray-200 bg-white p-5">
+          <div className="flex items-start justify-between gap-4">
+            <div>
+              <h2 className="text-sm font-semibold text-gray-900">Instructor approval</h2>
+              <p className="text-xs text-gray-500 mt-0.5">
+                Only professors and instructors can approve and publish. Review the complete draft and resolve any flags first.
+              </p>
+            </div>
+            <button
+              onClick={handleApprove}
+              className={`flex items-center gap-1.5 rounded-lg px-4 py-2.5 text-sm font-semibold text-white transition-colors whitespace-nowrap ${
+                approved ? "bg-green-600" : "bg-blue-900 hover:bg-blue-800"
+              }`}
+            >
+              <CheckIcon /> {approved ? "Published!" : "Approve & Publish"}
+            </button>
+          </div>
+          <div className="flex items-center gap-3 mt-4">
+            <label className="text-xs font-medium text-gray-700 whitespace-nowrap">Approval note</label>
+            <input
+              value={approvalNote}
+              onChange={(e) => setApprovalNote(e.target.value)}
+              placeholder="Add an optional approval note..."
+              className="flex-1 rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-800 focus:border-blue-400 focus:outline-none"
+            />
+          </div>
+        </div>
+
+        {/* Two panes: original vs accessible draft */}
+        <div className="mt-5 grid grid-cols-2 gap-5">
+          {/* Original file */}
+          <div className="rounded-xl border border-gray-200 bg-white p-5">
             <h2 className="text-sm font-semibold text-gray-900">Original file</h2>
-            <span className="rounded bg-gray-100 px-2 py-0.5 text-xs text-gray-600">Read only</span>
-          </div>
-          <p className="text-xs text-gray-500 mb-4">Week_04_Photosynthesis.pdf · Pages 5–6 of 12</p>
+            <p className="text-xs text-gray-500 mt-0.5 mb-4">Week_04_Photosynthesis.pdf · Pages 5–6 of 12</p>
 
-          {/* Original content */}
-          <div className="rounded-lg border border-gray-200 bg-gray-50 p-4 text-sm">
             <h3 className="font-bold text-gray-900 mb-2">Photosynthesis: converting light to energy</h3>
-            <p className="text-gray-700 text-xs mb-4">
+            <p className="text-sm text-gray-700 mb-4">
               Light energy drives the conversion of carbon dioxide and water into glucose and oxygen.
             </p>
 
-            {/* Equation */}
-            <div className="rounded border border-gray-200 bg-white p-3 mb-3">
-              <div className="text-xs text-blue-700 font-medium mb-1">Equation 1 · Page 5</div>
-              <div className="text-sm font-mono font-semibold leading-relaxed">
+            <div className="rounded-lg border border-gray-200 bg-gray-50 p-4 mb-2">
+              <div className="text-xs text-blue-700 font-medium mb-2">Equation 1 · Page 5</div>
+              <div className="text-base font-mono font-semibold leading-relaxed text-gray-900">
                 6CO₂ + 6H₂O + light →<br />C₆H₁₂O₆ + 6O₂
               </div>
             </div>
             <p className="text-xs text-gray-500 mb-4">Equation 1. Overall reaction of photosynthesis.</p>
 
-            {/* Figure */}
-            <div className="rounded border border-gray-200 bg-white p-3 mb-3">
-              <div className="text-xs text-blue-700 font-medium mb-1">Figure 2 · Page 6</div>
-              {/* Simple SVG chart */}
-              <svg width="100%" height="70" viewBox="0 0 200 70">
-                <line x1="20" y1="60" x2="20" y2="5" stroke="#9ca3af" strokeWidth="1" />
-                <line x1="20" y1="60" x2="190" y2="60" stroke="#9ca3af" strokeWidth="1" />
-                <path d="M 20 55 Q 80 10 130 12 L 185 12" fill="none" stroke="#1d4ed8" strokeWidth="2" />
-                <text x="5" y="35" fontSize="8" fill="#6b7280" transform="rotate(-90, 10, 35)">Rate of photosynthesis</text>
-                <text x="100" y="70" fontSize="8" fill="#6b7280" textAnchor="middle">Light intensity →</text>
+            <div className="text-xs text-blue-700 font-medium mb-1">Figure 2 · Page 6</div>
+            <div className="rounded-lg border border-gray-200 bg-gray-50 p-4 mb-2">
+              <svg width="100%" height="120" viewBox="0 0 220 120">
+                <text x="6" y="55" fontSize="8" fill="#6b7280" transform="rotate(-90, 12, 60)">Rate of photosynthesis</text>
+                <line x1="30" y1="100" x2="30" y2="10" stroke="#9ca3af" strokeWidth="1" />
+                <line x1="30" y1="100" x2="210" y2="100" stroke="#9ca3af" strokeWidth="1" />
+                <path d="M 30 95 Q 100 20 150 18 L 205 18" fill="none" stroke="#1d4ed8" strokeWidth="2" />
+                <text x="120" y="115" fontSize="8" fill="#6b7280" textAnchor="middle">Light intensity →</text>
               </svg>
             </div>
-            <p className="text-xs text-gray-500">Figure 2. Rate of photosynthesis at increasing light intensity.</p>
+            <p className="text-xs text-gray-500 mb-4">Figure 2. Rate of photosynthesis at increasing light intensity.</p>
+
+            <div className="flex items-center justify-between text-xs text-blue-700 border-t border-gray-100 pt-3">
+              <button className="flex items-center gap-1 hover:underline"><ChevronLeft /> Previous page</button>
+              <span className="text-gray-500">Page 5–6</span>
+              <button className="flex items-center gap-1 hover:underline">Next <ChevronRight /></button>
+            </div>
           </div>
 
-          {/* Pagination */}
-          <div className="flex items-center justify-between mt-4 text-xs text-blue-700">
-            <button className="flex items-center gap-1 hover:underline"><ChevronLeft /> Previous page</button>
-            <span className="text-gray-500">Page 5–6</span>
-            <button className="flex items-center gap-1 hover:underline">Next <ChevronRight /></button>
-          </div>
-        </div>
+          {/* Accessible draft */}
+          <div className="rounded-xl border border-gray-200 bg-white p-5">
+            <div className="flex items-start justify-between">
+              <h2 className="text-sm font-semibold text-gray-900">Accessible draft · v2</h2>
+              <span className="text-xs text-gray-400">Select text to report an error</span>
+            </div>
+            <p className="text-xs text-gray-500 mt-0.5 mb-4">ACCESSIBLE-Week_04_Photosynthesis.html</p>
 
-        {/* Middle: Accessible draft editor */}
-        <div className="flex-1 min-w-0 border-r border-gray-200 overflow-y-auto p-5">
-          <div className="flex items-center justify-between mb-3">
-            <h2 className="text-sm font-semibold text-gray-900">Accessible draft · v2</h2>
-            <button className="text-blue-600 hover:text-blue-800">
-              <EditIcon />
-            </button>
-          </div>
-
-          {/* Toolbar */}
-          <div className="flex items-center gap-2 mb-4 text-sm text-gray-600 border-b border-gray-100 pb-2">
-            <select className="text-xs border border-gray-200 rounded px-1 py-0.5 bg-white">
-              <option>Heading 2</option>
-              <option>Heading 1</option>
-              <option>Heading 3</option>
-              <option>Paragraph</option>
-            </select>
-            <button className="font-bold px-1.5 rounded hover:bg-gray-100">B</button>
-            <button className="italic px-1.5 rounded hover:bg-gray-100">I</button>
-            <button className="px-1.5 rounded hover:bg-gray-100">Link</button>
-            <button className="px-1.5 rounded hover:bg-gray-100">List</button>
-          </div>
-
-          <div className="rounded-lg border border-blue-200 bg-blue-50/30 p-4 mb-4">
             <h3 className="font-bold text-gray-900 mb-3">Photosynthesis: converting light to energy</h3>
 
-            {/* Equation section */}
-            <div
-              className={`mb-4 p-3 rounded-lg border cursor-pointer transition-colors ${
-                activeSection === "equation" ? "border-blue-400 bg-white shadow-sm" : "border-gray-200 bg-white hover:border-blue-300"
-              }`}
-              onClick={() => setActiveSection("equation")}
-            >
-              <div className="text-xs text-blue-700 font-medium mb-1">Equation 1 · Spoken description</div>
-              <textarea
-                value={equationText}
-                onChange={(e) => setEquationText(e.target.value)}
-                className="w-full text-sm text-gray-800 bg-transparent border-none resize-none focus:outline-none"
-                rows={3}
-                onClick={(e) => e.stopPropagation()}
-              />
-            </div>
+            <div className="text-xs text-blue-700 font-medium mb-1">Equation 1 · Spoken description</div>
+            <p className="rounded-lg border border-blue-300 bg-blue-50 px-3 py-2 text-sm text-blue-900 mb-4">
+              {selectedPassage}
+            </p>
 
-            {/* Figure section */}
-            <div
-              className={`mb-2 p-3 rounded-lg border cursor-pointer transition-colors ${
-                activeSection === "figure" ? "border-blue-400 bg-white shadow-sm" : "border-gray-200 bg-white hover:border-blue-300"
-              }`}
-              onClick={() => setActiveSection("figure")}
-            >
-              <div className="text-xs text-blue-700 font-medium mb-1">Figure 2 · Alternative text</div>
-              <textarea
-                value={figureText}
-                onChange={(e) => setFigureText(e.target.value)}
-                className="w-full text-sm text-gray-800 bg-transparent border-none resize-none focus:outline-none"
-                rows={3}
-                onClick={(e) => e.stopPropagation()}
-              />
-              <div className="text-xs text-gray-400 mt-1">Edited by TA Name · 09:38 EDT</div>
+            <div className="text-xs text-blue-700 font-medium mb-1">Figure 2 · Alternative text</div>
+            <p className="text-sm text-gray-700">
+              Line graph of photosynthesis rate against light intensity. The rate increases as light
+              intensity rises, then levels off at high intensity as another factor becomes limiting.
+            </p>
+            <p className="text-xs text-gray-400 mt-3 mb-4">Edited by TA Name · 09:38 EDT</p>
+
+            <p className="text-xs text-gray-500 border-t border-gray-100 pt-3 mb-3">
+              Compare with the original. Select text, then add a flag and comment below.
+            </p>
+            <button className="rounded-lg border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 transition-colors">
+              Edit mode
+            </button>
+          </div>
+        </div>
+
+        {/* Flag errors */}
+        <div className="mt-5 rounded-xl border border-gray-200 bg-white p-5">
+          <div className="flex items-start justify-between">
+            <h2 className="text-sm font-semibold text-gray-900">Flag errors</h2>
+            <div className="flex items-center gap-4 text-xs text-gray-500">
+              <span><span className="font-semibold text-gray-700">1</span> Highlight text</span>
+              <span><span className="font-semibold text-gray-700">2</span> Add a comment</span>
+              <span><span className="font-semibold text-gray-700">3</span> Flag error</span>
             </div>
           </div>
 
-          <p className="text-xs text-gray-400 mb-4">Editable text · Changes are recorded in version history.</p>
-          <button
-            onClick={handleSave}
-            className="rounded-lg border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 transition-colors"
-          >
-            {saved ? "Saved ✓" : "Save changes"}
+          <div className="text-xs text-blue-700 font-medium mt-3 mb-1">Selected text · Equation 1 · Page 5</div>
+          <div className="grid grid-cols-2 gap-4 items-start">
+            <p className="text-sm text-gray-600 italic">“{selectedPassage}”</p>
+            <div>
+              <input
+                value={flagComment}
+                onChange={(e) => setFlagComment(e.target.value)}
+                placeholder="Describe the error and expected correction..."
+                className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-800 focus:border-blue-400 focus:outline-none"
+              />
+              <div className="flex items-center justify-between mt-2">
+                <span className="text-xs text-gray-400">A comment is required to submit a flag.</span>
+                <button
+                  onClick={() => setFlagModalOpen(true)}
+                  disabled={!flagComment.trim()}
+                  className="rounded-lg bg-blue-900 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800 transition-colors disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  Flag error &amp; add comment
+                </button>
+              </div>
+            </div>
+          </div>
+          <p className="text-xs text-gray-400 mt-3">
+            Flags stay attached to the selected passage so the editor can find and resolve them before publication.
+          </p>
+        </div>
+
+        {/* Regenerate */}
+        <div className="mt-5 mb-8 rounded-xl border border-gray-200 bg-white p-5 flex items-center justify-between gap-4">
+          <div>
+            <h2 className="text-sm font-semibold text-gray-900">Need a fresh draft?</h2>
+            <p className="text-xs text-gray-500 mt-0.5">
+              Regenerate the entire document and restart review. This replaces the draft and clears edits, flags, comments, and approval. The original file is kept.
+            </p>
+          </div>
+          <button className="flex items-center gap-1.5 rounded-lg border border-gray-300 px-4 py-2.5 text-sm font-medium text-gray-700 hover:bg-gray-50 transition-colors whitespace-nowrap">
+            <RefreshIcon /> Regenerate &amp; restart draft
           </button>
         </div>
+      </div>
 
-        {/* Right: Suggestions & approval */}
-        <div className="w-72 flex-shrink-0 overflow-y-auto p-5">
-          <div className="flex items-center gap-3 mb-4">
-            <button className="text-sm font-semibold text-blue-700 border-b-2 border-blue-700 pb-0.5">Suggestions</button>
-            <button className="text-sm text-gray-500 hover:text-gray-700">History</button>
-          </div>
+      {/* Flag errors dialog */}
+      <Modal open={flagModalOpen} onClose={() => setFlagModalOpen(false)} maxWidth="max-w-md">
+        <h2 className="text-lg font-semibold text-gray-900 mb-4">Flag errors</h2>
 
-          {/* Piece checks */}
-          <div className="mb-5">
-            <div className="flex items-center justify-between mb-2">
-              <h3 className="text-sm font-semibold text-gray-900">Piece checks · 2 of 2 complete</h3>
-            </div>
-            <div className="flex flex-col gap-1 text-xs text-gray-700 mb-2">
-              <div className="flex items-center gap-1.5 text-green-700">
-                <CheckIcon /> <span>Equation 1 · Oxygen narration verified</span>
+        <div className="rounded-xl bg-gray-50 p-4 mb-4">
+          <div className="text-sm font-semibold text-gray-900 mb-2">Flagged</div>
+          <div className="flex flex-col gap-2">
+            {["Equation 1", "Figure 1"].map((item) => (
+              <div key={item} className="flex items-center justify-between rounded-lg border border-gray-200 bg-white px-3 py-2">
+                <span className="text-sm font-medium text-blue-700">{item}</span>
+                <button className="text-xs font-medium text-blue-700 hover:underline">Open comment →</button>
               </div>
-              <div className="flex items-center gap-1.5 text-green-700">
-                <CheckIcon /> <span>Figure 2 · Trend and plateau described</span>
-              </div>
-            </div>
-            <div className="text-xs text-gray-400">Checked by TA Name · 09:38 EDT</div>
-          </div>
-
-          {/* AI suggestion */}
-          <div className="rounded-lg border border-blue-100 bg-blue-50 p-3 mb-5">
-            <div className="text-xs font-semibold text-blue-800 mb-1">AI suggestion · Applied</div>
-            <p className="text-xs text-gray-700">
-              Use heading levels consistently so readers can navigate by section.
-            </p>
-            <Link to={`/audit/${id || "week4-photosynthesis"}`} className="text-xs text-blue-700 hover:underline mt-1 block">
-              View revision v1 → v2
-            </Link>
-          </div>
-
-          {/* Final reviewer */}
-          <div className="rounded-lg border border-gray-200 bg-white p-4">
-            <h3 className="text-sm font-semibold text-gray-900 mb-3">Final reviewer: Professor Name</h3>
-            <label className="flex items-start gap-2 mb-3 cursor-pointer">
-              <input type="checkbox" defaultChecked className="mt-0.5 h-4 w-4 rounded border-gray-300 text-blue-700" />
-              <span className="text-xs text-gray-700">
-                I reviewed the source, accessible text, and piece checks for this course.
-              </span>
-            </label>
-            <div className="text-xs font-medium text-gray-700 mb-1">Comments:</div>
-            <textarea
-              value={reviewerComment}
-              onChange={(e) => setReviewerComment(e.target.value)}
-              rows={3}
-              className="w-full rounded border border-gray-200 px-3 py-2 text-xs text-gray-700 mb-3 focus:border-blue-400 focus:outline-none resize-none"
-            />
-            <div className="flex flex-col gap-2">
-              <button
-                onClick={handleApprove}
-                className={`flex items-center justify-center gap-1.5 rounded-lg px-4 py-2.5 text-sm font-semibold text-white transition-colors w-full ${
-                  approved ? "bg-green-600" : "bg-blue-900 hover:bg-blue-800"
-                }`}
-              >
-                <CheckIcon /> {approved ? "Approved!" : "Approve & publish"}
-              </button>
-              <button className="rounded-lg border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 transition-colors w-full">
-                Disapprove / flag errors
-              </button>
-              <button className="flex items-center justify-center gap-1.5 rounded-lg border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 transition-colors w-full">
-                <RefreshIcon /> Regenerate draft
-              </button>
-            </div>
+            ))}
           </div>
         </div>
-      </div>
+
+        <div className="rounded-xl bg-gray-50 p-4 mb-5">
+          <div className="text-sm font-semibold text-gray-900 mb-2">New flag</div>
+          <div className="flex items-center gap-2 mb-2">
+            <select className="flex-1 appearance-none rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-blue-700 focus:border-blue-400 focus:outline-none">
+              <option>Select item to flag</option>
+              <option>Equation 1</option>
+              <option>Figure 2</option>
+            </select>
+            <button className="rounded-lg bg-blue-900 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800 transition-colors">
+              Save flag
+            </button>
+          </div>
+          <textarea
+            value={newFlagComment}
+            onChange={(e) => setNewFlagComment(e.target.value)}
+            rows={3}
+            placeholder="This equation is wrong for this reason"
+            className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-700 focus:border-blue-400 focus:outline-none resize-none"
+          />
+        </div>
+
+        <div className="flex gap-3">
+          <button
+            onClick={() => setFlagModalOpen(false)}
+            className="rounded-lg bg-blue-900 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-800 transition-colors"
+          >
+            Send flagged errors
+          </button>
+          <button
+            onClick={() => setFlagModalOpen(false)}
+            className="rounded-lg border border-gray-300 px-5 py-2.5 text-sm font-medium text-gray-700 hover:bg-gray-50 transition-colors"
+          >
+            Go back to review
+          </button>
+        </div>
+      </Modal>
+
+      {/* Activity side panel: Audit Log / Changes tabs */}
+      {activityOpen && (
+        <div className="fixed inset-0 z-40 flex justify-end" role="presentation" onClick={() => setActivityOpen(false)}>
+          <div className="absolute inset-0 bg-black/20" />
+          <aside
+            className="relative h-full w-80 overflow-y-auto border-l border-gray-200 bg-white p-6 shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Tabs */}
+            <div className="flex items-center gap-6 border-b border-gray-200 pb-2 mb-4">
+              <button
+                onClick={() => setActivityTab("audit")}
+                className={`text-sm font-semibold pb-1 ${activityTab === "audit" ? "text-gray-900 border-b-2 border-gray-900" : "text-gray-400"}`}
+              >
+                Audit Log
+              </button>
+              <button
+                onClick={() => setActivityTab("changes")}
+                className={`text-sm font-semibold pb-1 ${activityTab === "changes" ? "text-gray-900 border-b-2 border-gray-900" : "text-gray-400"}`}
+              >
+                Changes
+              </button>
+            </div>
+
+            {activityTab === "audit" ? (
+              <div>
+                <h3 className="text-base font-bold text-gray-900 mb-1">Audit log</h3>
+                <p className="text-xs text-gray-500 mb-4">Recent generation, edits, and saves for this document.</p>
+                <ol className="relative border-l border-gray-200 ml-1.5 flex flex-col gap-5">
+                  {[
+                    { title: "Flagged for Errors", body: "Instructor disapproved document review, and flagged questions for error.", time: "1:20 AM", link: "read comments" },
+                    { title: "Generated draft v2", body: "AccessPath generated this version from the original PDF and applied readability improvements.", time: "10:42 AM" },
+                    { title: "Instructor edited", body: "Instructor Name clarified the overview and reviewed the generated headings.", time: "10:48 AM" },
+                    { title: "Accessibility scan", body: "Automated checks identified 3 potential issues for human review.", time: "10:50 AM" },
+                    { title: "Auto-saved", body: "Current edits were saved to the Generated draft v2 version.", time: "10:52 AM" },
+                  ].map((e) => (
+                    <li key={e.title} className="ml-4">
+                      <span className="absolute -left-1.5 h-3 w-3 rounded-full bg-blue-500 border-2 border-white" />
+                      <div className="text-sm font-semibold text-gray-900">{e.title}</div>
+                      <p className="text-xs text-gray-500 mt-0.5">{e.body}</p>
+                      <div className="flex items-center justify-between mt-1">
+                        <span className="text-xs text-gray-400">{e.time}</span>
+                        {e.link && <span className="text-xs text-gray-400">{e.link}</span>}
+                      </div>
+                    </li>
+                  ))}
+                </ol>
+              </div>
+            ) : (
+              <div>
+                <h3 className="text-base font-bold text-gray-900 mb-1">Changes</h3>
+                <p className="text-xs text-gray-500 mb-4">Pick what to regenerate, add a comment, try again.</p>
+                <div className="text-sm font-semibold text-gray-900 mb-1">Questions Selected</div>
+                <p className="text-center text-sm text-gray-600 mb-4">1, 2, 3, 4, 5, ….</p>
+                <div className="text-sm font-semibold text-gray-900 mb-1">Comments:</div>
+                <textarea
+                  value={regenComment}
+                  onChange={(e) => setRegenComment(e.target.value)}
+                  rows={4}
+                  placeholder="All changes are bad, redo."
+                  className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-700 mb-4 focus:border-blue-400 focus:outline-none resize-none"
+                />
+                <button className="rounded-lg bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-700 transition-colors">
+                  Regenerate
+                </button>
+              </div>
+            )}
+          </aside>
+        </div>
+      )}
     </div>
   );
 }

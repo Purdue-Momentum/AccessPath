@@ -1,4 +1,4 @@
-import { Link, useParams, useNavigate } from "react-router-dom";
+import { Link, useParams } from "react-router-dom";
 import { documents } from "../data/demo.js";
 
 function DownloadIcon() {
@@ -39,7 +39,6 @@ function RefreshIcon() {
 
 export default function DocumentDetail() {
   const { id } = useParams();
-  const navigate = useNavigate();
   const doc = documents.find((d) => d.id === id) || documents[0];
 
   return (
@@ -90,7 +89,7 @@ export default function DocumentDetail() {
             <span className="text-blue-600"><HtmlIcon /></span>
             <h2 className="font-semibold text-gray-900">Accessible version · v2</h2>
           </div>
-          <div className="text-sm font-medium text-gray-900 mb-1">Week 4 — Photosynthesis.html</div>
+          <div className="text-sm font-medium text-gray-900 mb-1">ACCESSIBLE-Week_04_Photosynthesis.html</div>
           <div className="text-xs text-gray-500 mb-1">Published Oct 17, 2026 · 10:03 EDT</div>
           <div className="text-xs text-gray-500 mb-4">Approved by Instructor Name · 10:02 EDT</div>
           <div className="flex gap-3">
@@ -149,7 +148,7 @@ export default function DocumentDetail() {
           <h2 className="font-semibold text-gray-900 mb-4">Update this document</h2>
           <div className="flex flex-col gap-3">
             <Link
-              to={`/review/${doc.id}`}
+              to={`/edit/${doc.id}`}
               className="flex items-center gap-2 rounded-lg bg-blue-900 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-800 transition-colors w-full justify-center"
             >
               <EditIcon /> Make edits

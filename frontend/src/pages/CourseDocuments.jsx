@@ -33,6 +33,10 @@ export default function CourseDocuments() {
   const published = docs.filter((d) => d.status === "published").length;
   const awaitingReview = docs.filter((d) => d.status === "awaiting_review").length;
 
+  // Course-level totals shown in the summary cards. Fall back to the counts
+  // derived from the visible rows if a course has no stats defined.
+  const stats = course.stats ?? { total: docs.length, awaitingReview, published };
+
   const actionLabel = (status) => {
     if (status === "published") return "Open →";
     if (status === "awaiting_review") return "Review →";
@@ -66,15 +70,15 @@ export default function CourseDocuments() {
       {/* Stats row */}
       <div className="grid grid-cols-3 gap-4 mb-8">
         <div className="rounded-xl border border-gray-200 bg-white p-5">
-          <div className="text-4xl font-bold text-gray-900">{docs.length}</div>
+          <div className="text-4xl font-bold text-gray-900">{stats.total}</div>
           <div className="text-sm text-gray-500 mt-1">Course documents</div>
         </div>
         <div className="rounded-xl border border-gray-200 bg-white p-5">
-          <div className="text-4xl font-bold text-gray-900">{awaitingReview + 1}</div>
+          <div className="text-4xl font-bold text-gray-900">{stats.awaitingReview}</div>
           <div className="text-sm text-gray-500 mt-1">Items awaiting review</div>
         </div>
         <div className="rounded-xl border border-gray-200 bg-white p-5">
-          <div className="text-4xl font-bold text-gray-900">{published}</div>
+          <div className="text-4xl font-bold text-gray-900">{stats.published}</div>
           <div className="text-sm text-gray-500 mt-1">Published &amp; monitored</div>
         </div>
       </div>
@@ -111,6 +115,13 @@ export default function CourseDocuments() {
             </tr>
           </thead>
           <tbody className="divide-y divide-gray-100">
+            {docs.length === 0 && (
+              <tr>
+                <td colSpan={6} className="px-5 py-12 text-center text-sm text-gray-400">
+                  No documents in this course yet. Upload a file to create the first accessible draft.
+                </td>
+              </tr>
+            )}
             {docs.map((doc) => (
               <tr key={doc.id} className="hover:bg-gray-50 transition-colors">
                 <td className="px-5 py-4">
@@ -146,10 +157,9 @@ export default function CourseDocuments() {
         </table>
 
         <div className="flex items-center justify-between px-5 py-3 bg-gray-50 border-t border-gray-200 text-xs text-gray-500">
-          <span>Showing {docs.length} of {course.documentCount} documents in this course</span>
+          <span>Showing {docs.length} of {stats.total} documents in this course</span>
           <div className="flex gap-4">
             <Link to="/review-queue" className="text-blue-700 hover:underline">View review queue →</Link>
-            <Link to="/audit-history" className="text-blue-700 hover:underline">View audit history →</Link>
           </div>
         </div>
       </div>
