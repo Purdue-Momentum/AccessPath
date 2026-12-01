@@ -1,28 +1,25 @@
 import io
-import uuid
-import os
-
 import math
-import numpy as np
-
-from django.utils import timezone
-from django.db import transaction
-
-from celery import shared_task
-from markitdown import MarkItDown, StreamInfo
-import pymupdf
-
-from pathlib import Path
+import os
 import shutil
 import subprocess
 import tempfile
+import uuid
+from pathlib import Path
 
+import numpy as np
 import pptx
-from pptx.util import Pt
+import pymupdf
+from celery import shared_task
+from django.utils import timezone
+from markitdown import MarkItDown, StreamInfo
 from pptx.enum.shapes import MSO_SHAPE_TYPE
+from pptx.util import Pt
 
-from apps.storage.s3 import get_bytes, class_key, put_bytes
-from .models import SourceFile, ProcessingJob, ParsedDocument
+from apps.storage.s3 import class_key, get_bytes, put_bytes
+
+from .models import ParsedDocument, ProcessingJob, SourceFile
+
 
 @shared_task
 def convert_source_file(source_file_id: str) -> None:
@@ -168,7 +165,9 @@ def parse_pptx(stream, source_file):
 
         return np.matmul(parent, m)
 
-    def parse(shapes, transformation=np.eye(3)):
+    def parse(shapes, transformation=None):
+        if transformation is None:
+            transformation = np.eye(3)
         for shape in shapes:
             if shape.shape_type == MSO_SHAPE_TYPE.GROUP:
                 parse(shape.shapes, transform(shape, transformation))

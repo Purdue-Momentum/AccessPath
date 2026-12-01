@@ -1,22 +1,22 @@
-import uuid
-import os
 import hashlib
+import os
+import uuid
+
 import magic
-
 from celery import chord
-
-from django.shortcuts import get_object_or_404
 from django.db import transaction
-
+from django.shortcuts import get_object_or_404
 from rest_framework import status
-from rest_framework.views import APIView
 from rest_framework.response import Response
+from rest_framework.views import APIView
 
-from apps.storage.s3 import class_key, put_bytes
 from apps.classes.models import Class, Lecture
-from .models import SourceFile, ProcessingJob, ParsedDocument
-from .tasks import convert_source_file, extract_source_file
 from apps.pipeline.tasks import process_document
+from apps.storage.s3 import class_key, put_bytes
+
+from .models import ParsedDocument, ProcessingJob, SourceFile
+from .tasks import convert_source_file, extract_source_file
+
 
 class UploadFiles(APIView):
     def post(self, request, class_id):
@@ -77,13 +77,13 @@ class UploadFiles(APIView):
                 "s3_key": source_file.s3_key
             })
 
-            convert_processing_job = ProcessingJob.objects.create(
+            ProcessingJob.objects.create(
                 source_file=source_file,
                 stage=ProcessingJob.Stage.CONVERT,
                 status=ProcessingJob.Status.QUEUED
             )
 
-            extract_processing_job = ProcessingJob.objects.create(
+            ProcessingJob.objects.create(
                 source_file=source_file,
                 stage=ProcessingJob.Stage.EXTRACT,
                 status=ProcessingJob.Status.QUEUED

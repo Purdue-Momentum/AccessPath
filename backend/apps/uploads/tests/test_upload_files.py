@@ -1,12 +1,13 @@
-import pytest
 from unittest.mock import patch
-from rest_framework import status
 
-from django.urls import reverse
+import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.urls import reverse
+from rest_framework import status
 
 from apps.classes.models import Class, Lecture
 from apps.uploads.models import SourceFile
+
 
 @pytest.mark.django_db
 @patch("apps.pipeline.tasks.process_document")

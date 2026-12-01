@@ -1,10 +1,12 @@
-import pytest
-import pymupdf
 from unittest.mock import patch
 
+import pymupdf
+import pytest
+
 from apps.classes.models import Class, Lecture
-from apps.uploads.models import SourceFile, ProcessingJob, ParsedDocument
+from apps.uploads.models import ParsedDocument, ProcessingJob, SourceFile
 from apps.uploads.tasks import convert_source_file, extract_source_file
+
 
 @pytest.mark.django_db
 @patch("apps.uploads.tasks.put_bytes")

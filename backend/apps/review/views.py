@@ -14,10 +14,8 @@ from .models import Comment, Node, NodeVersion, ReviewAction
 from .serializers import (
     ActionInputSerializer,
     BulkApproveInputSerializer,
-    CommentSerializer,
     NodeDetailSerializer,
     NodeSerializer,
-    NodeVersionSerializer,
     VersionCreateInputSerializer,
 )
 from .state_machine import TransitionError, bulk_approve, transition
