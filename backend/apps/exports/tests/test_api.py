@@ -84,3 +84,23 @@ def test_member_of_another_class_cannot_reach_this_export_through_their_class(ap
 
 def test_logged_out_user_is_refused(api, world):
     assert api.get(exports_url(world)).status_code == 403
+
+
+# ---- HTML served through Django ----
+
+def test_export_file_serves_finished_html(api, world):
+    export = Export.objects.create(klass=world.klass, lecture=world.lecture, created_by=world.prof)
+    url = f"/api/v1/classes/{world.klass.id}/exports/{export.id}/file"
+    login(api, "prof@purdue.edu")
+    assert api.get(url).status_code == 409
+
+    Export.objects.filter(id=export.id).update(status=Export.Status.DONE, html_s3_key="classes/x/exports/y/l.html")
+    with patch("apps.storage.s3.get_bytes", return_value=b"<html>ok</html>") as get:
+        res = api.get(url)
+        dl = api.get(url + "?download=1")
+    get.assert_called_with("classes/x/exports/y/l.html")
+    assert res.status_code == 200
+    assert res.content == b"<html>ok</html>"
+    assert res["Content-Type"].startswith("text/html")
+    assert res["Content-Disposition"] == 'inline; filename="lecture-4-work-and-energy.html"'
+    assert dl["Content-Disposition"].startswith("attachment;")

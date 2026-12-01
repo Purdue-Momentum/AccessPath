@@ -1,4 +1,5 @@
 import uuid
+from unittest.mock import patch
 
 import pytest
 
@@ -197,3 +198,65 @@ def test_audit_has_upload_pipeline_drafts_and_review_actions_newest_first(api, w
     assert approve["role"] == "ta"
     assert approve["version"] == 1
     assert [e["at"] for e in events] == sorted((e["at"] for e in events), reverse=True)
+
+
+# ---- original file ----
+
+@pytest.mark.django_db
+def test_original_returns_the_file_for_members(api, world):
+    sf = world["upload"](name="Week 4.pdf")
+    sf.detected_type = "application/pdf"
+    sf.save()
+    login(api, world["ta"])
+    with patch("apps.uploads.views.get_bytes", return_value=b"%PDF-1.4 hello") as get:
+        res = api.get(f"/api/v1/documents/{sf.id}/original")
+        dl = api.get(f"/api/v1/documents/{sf.id}/original?download=1")
+
+    get.assert_called_with("k/Week 4.pdf")
+    assert res.status_code == 200
+    assert res.content == b"%PDF-1.4 hello"
+    assert res["Content-Type"] == "application/pdf"
+    assert res["Content-Disposition"].startswith("inline;")
+    assert "Week%204.pdf" in res["Content-Disposition"]
+    assert dl["Content-Disposition"].startswith("attachment;")
+
+
+@pytest.mark.django_db
+def test_original_hidden_from_other_classes(api, world):
+    sf = world["upload"]()
+    login(api, world["outsider"])
+    with patch("apps.uploads.views.get_bytes") as get:
+        assert api.get(f"/api/v1/documents/{sf.id}/original").status_code == 404
+    get.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_original_can_be_framed_by_our_own_pages_only(api, world):
+    sf = world["upload"]()
+    login(api, world["ta"])
+    with patch("apps.uploads.views.get_bytes", return_value=b"x"):
+        res = api.get(f"/api/v1/documents/{sf.id}/original")
+    assert res["X-Frame-Options"] == "SAMEORIGIN"
+
+
+@pytest.mark.django_db
+def test_original_missing_from_storage_is_404_not_500(api, world):
+    from apps.storage.s3 import MissingObject
+
+    sf = world["upload"]()
+    login(api, world["ta"])
+    with patch("apps.uploads.views.get_bytes", side_effect=MissingObject(sf.s3_key)):
+        res = api.get(f"/api/v1/documents/{sf.id}/original")
+    assert res.status_code == 404
+    assert "missing" in res.json()["detail"]
+
+
+@pytest.mark.django_db
+def test_done_file_without_job_rows_is_ready(api, world):
+    # seed_demo creates finished files with no ProcessingJob rows.
+    sf = world["upload"](stages=(None, None, None))
+    sf.status = SourceFile.Status.DONE
+    sf.save()
+    login(api, world["ta"])
+    body = api.get(f"/api/v1/documents/{sf.id}/status").json()
+    assert (body["pipeline_status"], body["done"], body["progress"]) == ("ready", True, 100)

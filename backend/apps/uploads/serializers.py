@@ -37,6 +37,7 @@ class DocumentSerializer(serializers.ModelSerializer):
     """One uploaded file, as shown in the course documents list."""
 
     filename = serializers.CharField(source="original_name")
+    class_id = serializers.UUIDField(source="klass_id", read_only=True)
     lecture = LectureRefSerializer()
     uploaded_by = serializers.SerializerMethodField()
     pipeline_status = serializers.SerializerMethodField()
@@ -45,7 +46,7 @@ class DocumentSerializer(serializers.ModelSerializer):
     class Meta:
         model = SourceFile
         fields = [
-            "id", "filename", "extension", "detected_type", "size_bytes", "lecture",
+            "id", "class_id", "filename", "extension", "detected_type", "size_bytes", "lecture",
             "uploaded_by", "status", "pipeline_status", "review", "created_at", "updated_at",
         ]
 

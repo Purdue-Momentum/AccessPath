@@ -216,6 +216,44 @@ paths:
           description: ''
         '409':
           description: No response body
+  /api/v1/classes/{class_id}/exports/{export_id}/file:
+    get:
+      operationId: v1_classes_exports_file_retrieve
+      description: |-
+        GET the finished accessible HTML itself. ?download=1 saves it instead of opening it.
+
+        Served through Django rather than a presigned S3 link, so it also works with the
+        local MinIO, whose address is only reachable inside Docker.
+      parameters:
+      - in: path
+        name: class_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: query
+        name: download
+        schema:
+          type: boolean
+      - in: path
+        name: export_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            text/html:
+              schema:
+                type: string
+          description: ''
+        '409':
+          description: No response body
   /api/v1/classes/{class_id}/invites:
     post:
       operationId: v1_classes_invites_create
@@ -581,6 +619,11 @@ paths:
         schema:
           type: string
       - in: query
+        name: source_file
+        schema:
+          type: string
+        description: Only nodes from this uploaded file (documents/{id}).
+      - in: query
         name: state
         schema:
           type: string
@@ -705,6 +748,37 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/AuditEvent'
+          description: ''
+  /api/v1/documents/{document_id}/original:
+    get:
+      operationId: v1_documents_original_retrieve
+      description: |-
+        GET the original uploaded file, unchanged. Members of its class only.
+
+        Served through Django (not a presigned S3 link) so it works with the local MinIO,
+        whose address is only reachable inside Docker. ?download=1 saves instead of opening.
+      parameters:
+      - in: path
+        name: document_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: query
+        name: download
+        schema:
+          type: boolean
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
           description: ''
   /api/v1/documents/{document_id}/status:
     get:
@@ -1202,6 +1276,10 @@ components:
           type: string
           format: uuid
           readOnly: true
+        class_id:
+          type: string
+          format: uuid
+          readOnly: true
         filename:
           type: string
         extension:
@@ -1239,6 +1317,7 @@ components:
           format: date-time
           readOnly: true
       required:
+      - class_id
       - created_at
       - extension
       - filename
@@ -1253,6 +1332,10 @@ components:
       description: A document plus its pipeline stages and any error.
       properties:
         id:
+          type: string
+          format: uuid
+          readOnly: true
+        class_id:
           type: string
           format: uuid
           readOnly: true
@@ -1303,6 +1386,7 @@ components:
           type: integer
           readOnly: true
       required:
+      - class_id
       - created_at
       - extension
       - filename
@@ -1557,6 +1641,11 @@ components:
           type: string
           format: uuid
           readOnly: true
+        source_file:
+          type: string
+          format: uuid
+          readOnly: true
+          description: The uploaded file (documents/{id}) this node came from.
         order:
           type: integer
           readOnly: true
@@ -1607,6 +1696,7 @@ components:
       - klass
       - lecture
       - order
+      - source_file
       - source_ref
       - state
       - updated_at

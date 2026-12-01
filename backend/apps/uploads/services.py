@@ -78,6 +78,8 @@ def pipeline_status(source_file):
     jobs = sorted_jobs(source_file)
     if source_file.status == SourceFile.Status.FAILED or any(j.status == ProcessingJob.Status.FAILED for j in jobs):
         return "failed"
+    if source_file.status == SourceFile.Status.DONE:
+        return "ready"  # the AI stage marks the file done; also covers files with no job rows (seed_demo)
     by_stage = {j.stage: j.status for j in jobs}
     if all(by_stage.get(stage) == ProcessingJob.Status.SUCCEEDED for stage in STAGE_ORDER):
         return "ready"
@@ -87,6 +89,8 @@ def pipeline_status(source_file):
 def progress(source_file):
     """Stages in pipeline order plus a 0-100 percentage of finished stages."""
     jobs = sorted_jobs(source_file)
+    if source_file.status == SourceFile.Status.DONE:
+        return jobs, 100
     finished = sum(1 for j in jobs if j.status == ProcessingJob.Status.SUCCEEDED)
     return jobs, round(100 * finished / len(STAGE_ORDER))
 
@@ -136,7 +140,7 @@ def audit_events(source_file):
     )
     for v in versions:
         is_ai = v.author_type == NodeVersion.AuthorType.AI
-        what = f"{v.node.get_kind_display().lower()} #{v.node.order}"
+        what = f"{v.node.get_kind_display().lower()} #{v.node.order + 1}"
         events.append({
             "at": v.created_at,
             "type": "ai_draft" if is_ai else "edited",
@@ -162,7 +166,7 @@ def audit_events(source_file):
             "node_id": str(a.node_id),
             "version": a.version.number if a.version else None,
             "detail": a.comment or f"{a.get_action_display()} {a.node.get_kind_display().lower()} "
-            f"#{a.node.order} ({a.from_state} -> {a.to_state})",
+            f"#{a.node.order + 1} ({a.from_state} -> {a.to_state})",
         })
 
     events.sort(key=lambda e: e["at"], reverse=True)

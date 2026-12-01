@@ -48,8 +48,16 @@ def put_bytes(key: str, data: bytes, content_type: str = "application/octet-stre
     _client().put_object(Bucket=settings.S3_BUCKET, Key=key, Body=data, ContentType=content_type)
 
 
+class MissingObject(LookupError):
+    """The key isn't in the bucket (e.g. seed_demo rows that have no real file)."""
+
+
 def get_bytes(key: str) -> bytes:
-    return _client().get_object(Bucket=settings.S3_BUCKET, Key=key)["Body"].read()
+    client = _client()
+    try:
+        return client.get_object(Bucket=settings.S3_BUCKET, Key=key)["Body"].read()
+    except client.exceptions.NoSuchKey:
+        raise MissingObject(key) from None
 
 
 def exists(key: str) -> bool:
