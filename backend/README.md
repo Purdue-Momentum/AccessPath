@@ -71,6 +71,10 @@ python manage.py spectacular --file openapi.yaml
 
 CI runs the same checks on every pull request, against real Postgres.
 
+Generate `openapi.yaml` with Postgres running (`docker compose up db`, then set
+`DATABASE_URL=postgres://accesspath:accesspath@localhost:5432/accesspath`). On SQLite,
+integer fields get 64-bit limits instead of Postgres's 32-bit ones, and CI's diff fails.
+
 ## How the code is organized
 
 Each app belongs to one engineer's lane. Apps talk to each other only through the public
