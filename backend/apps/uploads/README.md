@@ -4,6 +4,11 @@
 ```
 # Sample Request:
 ```
+curl -X POST \
+  -F "lecture_id=f88a75b6-2fbd-4bd7-9902-06fb8b4a853f" \
+  -F "files=@first/path/to/file.pdf" \
+  -F "files=@second/path/to/file.pdf" \
+  "https://accesspath.com/uploads/classes/c4c0361a-2076-4e32-ad7d-db93ceb59b21/files/upload-files"
 ```
 # Sample Response:
 {
