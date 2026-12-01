@@ -3,5 +3,9 @@ from django.urls import path
 from . import views
 
 urlpatterns = [
-    path('uploads/classes/<uuid:class_id>/files/', views.UploadFiles.as_view(), name='upload-files')
+    path('uploads/classes/<uuid:class_id>/files/', views.UploadFiles.as_view(), name='upload-files'),
+    path('classes/<uuid:class_id>/documents', views.DocumentList.as_view(), name='document-list'),
+    path('documents/<uuid:document_id>', views.DocumentDetail.as_view(), name='document-detail'),
+    path('documents/<uuid:document_id>/status', views.DocumentStatus.as_view(), name='document-status'),
+    path('documents/<uuid:document_id>/audit', views.DocumentAudit.as_view(), name='document-audit'),
 ]

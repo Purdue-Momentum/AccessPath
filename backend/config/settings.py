@@ -109,8 +109,11 @@ REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": ["rest_framework.authentication.SessionAuthentication"],
     "DEFAULT_PERMISSION_CLASSES": ["rest_framework.permissions.IsAuthenticated"],
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
-    # Rate for the invite-accept endpoint only (scoped on the view, not global).
-    "DEFAULT_THROTTLE_RATES": {"invite-accept": env("INVITE_ACCEPT_THROTTLE", default="10/min")},
+    # Rates for the invite-accept and signup endpoints only (scoped on the view, not global).
+    "DEFAULT_THROTTLE_RATES": {
+        "invite-accept": env("INVITE_ACCEPT_THROTTLE", default="10/min"),
+        "signup": env("SIGNUP_THROTTLE", default="10/hour"),
+    },
 }
 
 SPECTACULAR_SETTINGS = {
@@ -121,6 +124,8 @@ SPECTACULAR_SETTINGS = {
     "ENUM_NAME_OVERRIDES": {
         "StatusEnum": "apps.classes.models.ClassMembership.Status",
         "ExportStatusEnum": "apps.exports.models.Export.Status",
+        "SourceFileStatusEnum": "apps.uploads.models.SourceFile.Status",
+        "ProcessingJobStatusEnum": "apps.uploads.models.ProcessingJob.Status",
     },
 }
 
