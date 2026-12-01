@@ -1,0 +1,46 @@
+name: backend
+
+on:
+  push:
+    branches: [main]
+    paths: ["backend/**", ".github/workflows/backend.yml"]
+  pull_request:
+    paths: ["backend/**", ".github/workflows/backend.yml"]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: accesspath
+          POSTGRES_PASSWORD: accesspath
+          POSTGRES_DB: accesspath
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 5s --health-retries 10
+    env:
+      DATABASE_URL: postgres://accesspath:accesspath@localhost:5432/accesspath
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements*.txt
+      - name: System libraries (libmagic for upload file-type detection)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libmagic1
+      - run: pip install -r requirements-dev.txt
+      - name: Lint
+        run: ruff check .
+      - name: Migrations are up to date
+        run: python manage.py makemigrations --check --dry-run
+      - name: OpenAPI file is up to date
+        run: |
+          python manage.py spectacular --file /tmp/openapi.yaml --fail-on-warn
+          diff openapi.yaml /tmp/openapi.yaml
+      - name: Tests
+        run: pytest -q

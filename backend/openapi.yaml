@@ -1144,9 +1144,8 @@ components:
           maxLength: 200
         order:
           type: integer
-          maximum: 9223372036854775807
+          maximum: 2147483647
           minimum: 0
-          format: int64
         ta_context:
           type: string
           description: What this lecture covers and what students should take away.
@@ -1440,9 +1439,8 @@ components:
           maxLength: 200
         order:
           type: integer
-          maximum: 9223372036854775807
+          maximum: 2147483647
           minimum: 0
-          format: int64
         ta_context:
           type: string
           description: What this lecture covers and what students should take away.
