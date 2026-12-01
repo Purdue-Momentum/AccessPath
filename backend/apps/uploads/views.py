@@ -4,13 +4,18 @@ import uuid
 
 import magic
 from celery import chord
+from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.shortcuts import get_object_or_404
-from rest_framework import status
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import extend_schema, extend_schema_field, inline_serializer
+from rest_framework import serializers, status
+from rest_framework.parsers import MultiPartParser
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.classes.models import Class, Lecture
+from apps.classes.permissions import IsClassMember
 from apps.pipeline.tasks import process_document
 from apps.storage.s3 import class_key, put_bytes
 
@@ -18,7 +23,43 @@ from .models import ParsedDocument, ProcessingJob, SourceFile
 from .tasks import convert_source_file, extract_source_file
 
 
+@extend_schema_field(OpenApiTypes.BINARY)
+class _UploadedFileField(serializers.FileField):
+    """Documents each upload as a binary file (a file picker in /api/docs/)."""
+
+
 class UploadFiles(APIView):
+    # Only active, logged-in members of the class in the URL may upload into it.
+    permission_classes = [IsClassMember]
+    parser_classes = [MultiPartParser]
+
+    @extend_schema(
+        request={
+            "multipart/form-data": inline_serializer(
+                name="UploadFilesRequest",
+                fields={
+                    "lecture_id": serializers.UUIDField(),
+                    "files": serializers.ListField(child=_UploadedFileField()),
+                },
+            )
+        },
+        responses={
+            201: inline_serializer(
+                name="UploadFilesResponse",
+                fields={
+                    "results": inline_serializer(
+                        name="UploadedFile",
+                        many=True,
+                        fields={
+                            "id": serializers.UUIDField(),
+                            "filename": serializers.CharField(),
+                            "s3_key": serializers.CharField(),
+                        },
+                    )
+                },
+            )
+        },
+    )
     def post(self, request, class_id):
 
         klass = get_object_or_404(Class, id=class_id)
@@ -30,7 +71,15 @@ class UploadFiles(APIView):
                 status=status.HTTP_400_BAD_REQUEST
             )
 
-        lecture = get_object_or_404(Lecture, id=lecture_id)
+        # The lecture must belong to this class, so a member of one class
+        # cannot attach files to another class's lecture.
+        try:
+            lecture = get_object_or_404(Lecture.objects.filter(klass=klass), id=lecture_id)
+        except ValidationError:
+            return Response(
+                {"error": "Invalid lecture id."},
+                status=status.HTTP_400_BAD_REQUEST
+            )
 
         files = request.FILES.getlist('files')
 

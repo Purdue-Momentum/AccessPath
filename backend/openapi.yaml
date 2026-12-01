@@ -5,9 +5,9 @@ info:
 paths:
   /api/v1/auth/login:
     post:
-      operationId: api_v1_auth_login_create
+      operationId: v1_auth_login_create
       tags:
-      - api
+      - v1
       requestBody:
         content:
           application/json:
@@ -32,9 +32,9 @@ paths:
           description: ''
   /api/v1/auth/logout:
     post:
-      operationId: api_v1_auth_logout_create
+      operationId: v1_auth_logout_create
       tags:
-      - api
+      - v1
       security:
       - cookieAuth: []
       responses:
@@ -42,9 +42,9 @@ paths:
           description: No response body
   /api/v1/auth/me:
     get:
-      operationId: api_v1_auth_me_retrieve
+      operationId: v1_auth_me_retrieve
       tags:
-      - api
+      - v1
       security:
       - cookieAuth: []
       responses:
@@ -56,10 +56,10 @@ paths:
           description: ''
   /api/v1/classes:
     get:
-      operationId: api_v1_classes_list
+      operationId: v1_classes_list
       description: GET my classes. POST creates a class and makes me its professor.
       tags:
-      - api
+      - v1
       security:
       - cookieAuth: []
       responses:
@@ -72,10 +72,10 @@ paths:
                   $ref: '#/components/schemas/Class'
           description: ''
     post:
-      operationId: api_v1_classes_create
+      operationId: v1_classes_create
       description: GET my classes. POST creates a class and makes me its professor.
       tags:
-      - api
+      - v1
       requestBody:
         content:
           application/json:
@@ -99,7 +99,7 @@ paths:
           description: ''
   /api/v1/classes/{class_id}/exports/{export_id}:
     get:
-      operationId: api_v1_classes_exports_retrieve
+      operationId: v1_classes_exports_retrieve
       description: GET one export. The frontend polls this until status is done or
         failed.
       parameters:
@@ -116,7 +116,7 @@ paths:
           format: uuid
         required: true
       tags:
-      - api
+      - v1
       security:
       - cookieAuth: []
       responses:
@@ -128,7 +128,7 @@ paths:
           description: ''
   /api/v1/classes/{class_id}/exports/{export_id}/download:
     get:
-      operationId: api_v1_classes_exports_download_retrieve
+      operationId: v1_classes_exports_download_retrieve
       description: GET a short lived link to the finished HTML file.
       parameters:
       - in: path
@@ -144,7 +144,7 @@ paths:
           format: uuid
         required: true
       tags:
-      - api
+      - v1
       security:
       - cookieAuth: []
       responses:
@@ -156,9 +156,11 @@ paths:
           description: ''
         '409':
           description: No response body
-  /api/v1/classes/{class_id}/lectures:
-    get:
-      operationId: api_v1_classes_lectures_list
+  /api/v1/classes/{class_id}/invites:
+    post:
+      operationId: v1_classes_invites_create
+      description: POST creates an invitation to this class. Professor-only; token
+        shown once.
       parameters:
       - in: path
         name: class_id
@@ -167,7 +169,40 @@ paths:
           format: uuid
         required: true
       tags:
-      - api
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InviteCreate'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/InviteCreate'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/InviteCreate'
+        required: true
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InviteCreate'
+          description: ''
+  /api/v1/classes/{class_id}/lectures:
+    get:
+      operationId: v1_classes_lectures_list
+      parameters:
+      - in: path
+        name: class_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
       security:
       - cookieAuth: []
       responses:
@@ -180,7 +215,7 @@ paths:
                   $ref: '#/components/schemas/Lecture'
           description: ''
     post:
-      operationId: api_v1_classes_lectures_create
+      operationId: v1_classes_lectures_create
       parameters:
       - in: path
         name: class_id
@@ -189,7 +224,7 @@ paths:
           format: uuid
         required: true
       tags:
-      - api
+      - v1
       requestBody:
         content:
           application/json:
@@ -211,9 +246,113 @@ paths:
               schema:
                 $ref: '#/components/schemas/Lecture'
           description: ''
+  /api/v1/classes/{class_id}/lectures/{lecture_id}:
+    get:
+      operationId: v1_classes_lectures_retrieve
+      description: |-
+        GET/PATCH/DELETE one lecture, scoped to its class so cross-class ids 404.
+
+        PATCH of ta_context is allowed for any active member (professor or TA);
+        PATCH touching title/order requires an active professor. DELETE is
+        professor-only.
+      parameters:
+      - in: path
+        name: class_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: path
+        name: lecture_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Lecture'
+          description: ''
+    patch:
+      operationId: v1_classes_lectures_partial_update
+      description: |-
+        GET/PATCH/DELETE one lecture, scoped to its class so cross-class ids 404.
+
+        PATCH of ta_context is allowed for any active member (professor or TA);
+        PATCH touching title/order requires an active professor. DELETE is
+        professor-only.
+      parameters:
+      - in: path
+        name: class_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: path
+        name: lecture_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedLecture'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedLecture'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedLecture'
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Lecture'
+          description: ''
+    delete:
+      operationId: v1_classes_lectures_destroy
+      description: |-
+        GET/PATCH/DELETE one lecture, scoped to its class so cross-class ids 404.
+
+        PATCH of ta_context is allowed for any active member (professor or TA);
+        PATCH touching title/order requires an active professor. DELETE is
+        professor-only.
+      parameters:
+      - in: path
+        name: class_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: path
+        name: lecture_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '204':
+          description: No response body
   /api/v1/classes/{class_id}/lectures/{lecture_id}/exports:
     get:
-      operationId: api_v1_classes_lectures_exports_list
+      operationId: v1_classes_lectures_exports_list
       description: GET this lecture's exports, newest first. POST starts a new export
         of the lecture.
       parameters:
@@ -230,7 +369,7 @@ paths:
           format: uuid
         required: true
       tags:
-      - api
+      - v1
       security:
       - cookieAuth: []
       responses:
@@ -243,7 +382,7 @@ paths:
                   $ref: '#/components/schemas/Export'
           description: ''
     post:
-      operationId: api_v1_classes_lectures_exports_create
+      operationId: v1_classes_lectures_exports_create
       description: GET this lecture's exports, newest first. POST starts a new export
         of the lecture.
       parameters:
@@ -260,7 +399,7 @@ paths:
           format: uuid
         required: true
       tags:
-      - api
+      - v1
       security:
       - cookieAuth: []
       responses:
@@ -274,7 +413,7 @@ paths:
           description: No response body
   /api/v1/classes/{class_id}/members:
     get:
-      operationId: api_v1_classes_members_list
+      operationId: v1_classes_members_list
       parameters:
       - in: path
         name: class_id
@@ -283,7 +422,7 @@ paths:
           format: uuid
         required: true
       tags:
-      - api
+      - v1
       security:
       - cookieAuth: []
       responses:
@@ -297,7 +436,7 @@ paths:
           description: ''
   /api/v1/classes/{class_id}/members/{membership_id}:
     patch:
-      operationId: api_v1_classes_members_partial_update
+      operationId: v1_classes_members_partial_update
       description: PATCH changes a role. DELETE removes someone. Both refuse to remove
         the last professor.
       parameters:
@@ -314,7 +453,7 @@ paths:
           format: uuid
         required: true
       tags:
-      - api
+      - v1
       requestBody:
         content:
           application/json:
@@ -336,7 +475,7 @@ paths:
                 $ref: '#/components/schemas/Membership'
           description: ''
     delete:
-      operationId: api_v1_classes_members_destroy
+      operationId: v1_classes_members_destroy
       description: PATCH changes a role. DELETE removes someone. Both refuse to remove
         the last professor.
       parameters:
@@ -353,7 +492,7 @@ paths:
           format: uuid
         required: true
       tags:
-      - api
+      - v1
       security:
       - cookieAuth: []
       responses:
@@ -361,11 +500,362 @@ paths:
           description: No response body
         '409':
           description: No response body
+  /api/v1/classes/{class_id}/nodes:
+    get:
+      operationId: v1_classes_nodes_list
+      description: GET all nodes in a class, with optional filtering by state, lecture,
+        or kind.
+      parameters:
+      - in: path
+        name: class_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: query
+        name: kind
+        schema:
+          type: string
+      - in: query
+        name: lecture
+        schema:
+          type: string
+      - in: query
+        name: state
+        schema:
+          type: string
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Node'
+          description: ''
+  /api/v1/classes/{class_id}/nodes/bulk-approve:
+    post:
+      operationId: v1_classes_nodes_bulk_approve_create
+      description: POST for a professor to approve multiple nodes in prof_review at
+        once.
+      parameters:
+      - in: path
+        name: class_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BulkApproveInput'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/BulkApproveInput'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/BulkApproveInput'
+        required: true
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Node'
+          description: ''
+  /api/v1/classes/{class_id}/queue:
+    get:
+      operationId: v1_classes_queue_list
+      description: GET the review queue for a class based on the user's role (TA vs
+        Professor), lowest confidence first.
+      parameters:
+      - in: path
+        name: class_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Node'
+          description: ''
+  /api/v1/invites/{token}/accept:
+    post:
+      operationId: v1_invites_accept_create
+      description: |-
+        POST accepts an invitation and creates the membership. Authenticated + email-bound.
+
+        Maps service exceptions to HTTP, mirroring MemberDetail's LastProfessorError -> 409:
+        unknown token -> 404, expired -> 410, email mismatch / already-accepted /
+        already-member -> 409. Too many attempts from one IP within the window -> 429
+        (per-IP throttle to blunt scripted token iteration).
+      parameters:
+      - in: path
+        name: token
+        schema:
+          type: string
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Membership'
+          description: ''
+  /api/v1/nodes/{node_id}:
+    get:
+      operationId: v1_nodes_retrieve
+      description: GET a single node with its current_version, version history, comments,
+        and audit actions.
+      parameters:
+      - in: path
+        name: node_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NodeDetail'
+          description: ''
+  /api/v1/nodes/{node_id}/approve:
+    post:
+      operationId: v1_nodes_approve_create
+      description: POST to approve a node (TA moves to prof_review; Professor moves
+        to approved).
+      parameters:
+      - in: path
+        name: node_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ActionInput'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/ActionInput'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/ActionInput'
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NodeDetail'
+          description: ''
+  /api/v1/nodes/{node_id}/flag:
+    post:
+      operationId: v1_nodes_flag_create
+      description: POST to flag a node in ta_review.
+      parameters:
+      - in: path
+        name: node_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ActionInput'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/ActionInput'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/ActionInput'
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NodeDetail'
+          description: ''
+  /api/v1/nodes/{node_id}/regenerate:
+    post:
+      operationId: v1_nodes_regenerate_create
+      description: POST to send a node back to processing for AI regeneration.
+      parameters:
+      - in: path
+        name: node_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ActionInput'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/ActionInput'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/ActionInput'
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NodeDetail'
+          description: ''
+  /api/v1/nodes/{node_id}/send-back:
+    post:
+      operationId: v1_nodes_send_back_create
+      description: POST for a professor to send a node back for revision (requires
+        comment).
+      parameters:
+      - in: path
+        name: node_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ActionInput'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/ActionInput'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/ActionInput'
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NodeDetail'
+          description: ''
+  /api/v1/nodes/{node_id}/unflag:
+    post:
+      operationId: v1_nodes_unflag_create
+      description: POST to unflag a flagged node back to ta_review.
+      parameters:
+      - in: path
+        name: node_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ActionInput'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/ActionInput'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/ActionInput'
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NodeDetail'
+          description: ''
+  /api/v1/nodes/{node_id}/versions:
+    post:
+      operationId: v1_nodes_versions_create
+      description: POST a new version of a node (append-only) and point current_version
+        to it.
+      parameters:
+      - in: path
+        name: node_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VersionCreateInput'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/VersionCreateInput'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/VersionCreateInput'
+        required: true
+      security:
+      - cookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NodeDetail'
+          description: ''
   /api/v1/onboarding:
     post:
-      operationId: api_v1_onboarding_create
+      operationId: v1_onboarding_create
       tags:
-      - api
+      - v1
       requestBody:
         content:
           application/json:
@@ -387,11 +877,79 @@ paths:
               schema:
                 $ref: '#/components/schemas/User'
           description: ''
+  /api/v1/uploads/classes/{class_id}/files/:
+    post:
+      operationId: v1_uploads_classes_files_create
+      parameters:
+      - in: path
+        name: class_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/UploadFilesRequest'
+        required: true
+      security:
+      - cookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UploadFilesResponse'
+          description: ''
 components:
   schemas:
+    ActionEnum:
+      enum:
+      - approve
+      - edit
+      - flag
+      - unflag
+      - send_back
+      - regenerate
+      type: string
+      description: |-
+        * `approve` - Approve
+        * `edit` - Edit
+        * `flag` - Flag
+        * `unflag` - Unflag
+        * `send_back` - Send back
+        * `regenerate` - Regenerate
+    ActionInput:
+      type: object
+      properties:
+        comment:
+          type: string
+          default: ''
+    AuthorTypeEnum:
+      enum:
+      - ai
+      - person
+      type: string
+      description: |-
+        * `ai` - AI
+        * `person` - Person
     BlankEnum:
       enum:
       - ''
+    BulkApproveInput:
+      type: object
+      properties:
+        node_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+          description: List of node UUIDs to bulk approve.
+      required:
+      - node_ids
     Class:
       type: object
       properties:
@@ -424,6 +982,39 @@ components:
       - id
       - my_role
       - name
+    Comment:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        node:
+          type: string
+          format: uuid
+          readOnly: true
+        version:
+          type: string
+          format: uuid
+          nullable: true
+        author:
+          type: string
+          format: uuid
+          readOnly: true
+        text:
+          type: string
+        resolved:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - author
+      - created_at
+      - id
+      - node
+      - text
     Download:
       type: object
       properties:
@@ -490,6 +1081,57 @@ components:
         * `queued` - Queued
         * `done` - Done
         * `failed` - Failed
+    InviteCreate:
+      type: object
+      description: |-
+        Validates invite creation input and exposes the raw token exactly once.
+
+        `token` is read-only and only ever populated by the view on the 201 create
+        response; it is never a stored field, so serializing an existing Invite row
+        yields no token.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        email:
+          type: string
+          format: email
+        role:
+          $ref: '#/components/schemas/RoleEnum'
+        expires_at:
+          type: string
+          format: date-time
+          readOnly: true
+        token:
+          type: string
+          readOnly: true
+      required:
+      - email
+      - expires_at
+      - id
+      - role
+      - token
+    KindEnum:
+      enum:
+      - text
+      - code
+      - equation
+      - image
+      - graph
+      - table
+      - video
+      - audio
+      type: string
+      description: |-
+        * `text` - Text
+        * `code` - Code snippet
+        * `equation` - Equation
+        * `image` - Image
+        * `graph` - Graph
+        * `table` - Table
+        * `video` - Video
+        * `audio` - Audio
     Lecture:
       type: object
       properties:
@@ -559,6 +1201,212 @@ components:
       - role
       - status
       - user
+    Node:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        klass:
+          type: string
+          format: uuid
+          readOnly: true
+        lecture:
+          type: string
+          format: uuid
+          readOnly: true
+        document:
+          type: string
+          format: uuid
+          readOnly: true
+        order:
+          type: integer
+          readOnly: true
+        kind:
+          allOf:
+          - $ref: '#/components/schemas/KindEnum'
+          readOnly: true
+        state:
+          allOf:
+          - $ref: '#/components/schemas/StateEnum'
+          readOnly: true
+        confidence:
+          type: number
+          format: double
+          readOnly: true
+          nullable: true
+        assignee:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        current_version:
+          allOf:
+          - $ref: '#/components/schemas/NodeVersion'
+          readOnly: true
+        flag_reason:
+          type: string
+          readOnly: true
+        source_ref:
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - assignee
+      - confidence
+      - created_at
+      - current_version
+      - document
+      - flag_reason
+      - id
+      - kind
+      - klass
+      - lecture
+      - order
+      - source_ref
+      - state
+      - updated_at
+    NodeDetail:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        klass:
+          type: string
+          format: uuid
+          readOnly: true
+        lecture:
+          type: string
+          format: uuid
+          readOnly: true
+        document:
+          type: string
+          format: uuid
+          readOnly: true
+        order:
+          type: integer
+          readOnly: true
+        kind:
+          allOf:
+          - $ref: '#/components/schemas/KindEnum'
+          readOnly: true
+        state:
+          allOf:
+          - $ref: '#/components/schemas/StateEnum'
+          readOnly: true
+        confidence:
+          type: number
+          format: double
+          readOnly: true
+          nullable: true
+        assignee:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        current_version:
+          allOf:
+          - $ref: '#/components/schemas/NodeVersion'
+          readOnly: true
+        flag_reason:
+          type: string
+          readOnly: true
+        source_ref:
+          readOnly: true
+        versions:
+          type: array
+          items:
+            $ref: '#/components/schemas/NodeVersion'
+          readOnly: true
+        comments:
+          type: array
+          items:
+            $ref: '#/components/schemas/Comment'
+          readOnly: true
+        actions:
+          type: array
+          items:
+            $ref: '#/components/schemas/ReviewAction'
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - actions
+      - assignee
+      - comments
+      - confidence
+      - created_at
+      - current_version
+      - document
+      - flag_reason
+      - id
+      - kind
+      - klass
+      - lecture
+      - order
+      - source_ref
+      - state
+      - updated_at
+      - versions
+    NodeVersion:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        node:
+          type: string
+          format: uuid
+          readOnly: true
+        number:
+          type: integer
+          readOnly: true
+        content:
+          type: string
+        extra: {}
+        author_type:
+          $ref: '#/components/schemas/AuthorTypeEnum'
+        author:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        model:
+          type: string
+          maxLength: 100
+        prompt_version:
+          type: string
+          maxLength: 50
+        note:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - author
+      - author_type
+      - content
+      - created_at
+      - id
+      - node
+      - number
     Onboarding:
       type: object
       properties:
@@ -580,11 +1428,84 @@ components:
       description: |-
         * `teach` - I teach a class
         * `assist` - I assist (TA)
+    PatchedLecture:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        title:
+          type: string
+          maxLength: 200
+        order:
+          type: integer
+          maximum: 9223372036854775807
+          minimum: 0
+          format: int64
+        ta_context:
+          type: string
+          description: What this lecture covers and what students should take away.
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
     PatchedRoleChange:
       type: object
       properties:
         role:
           $ref: '#/components/schemas/RoleEnum'
+    ReviewAction:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        node:
+          type: string
+          format: uuid
+          readOnly: true
+        version:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        actor:
+          type: string
+          format: uuid
+          readOnly: true
+        role:
+          type: string
+          readOnly: true
+        action:
+          allOf:
+          - $ref: '#/components/schemas/ActionEnum'
+          readOnly: true
+        comment:
+          type: string
+          readOnly: true
+        from_state:
+          type: string
+          readOnly: true
+        to_state:
+          type: string
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - action
+      - actor
+      - comment
+      - created_at
+      - from_state
+      - id
+      - node
+      - role
+      - to_state
+      - version
     RoleEnum:
       enum:
       - professor
@@ -593,6 +1514,26 @@ components:
       description: |-
         * `professor` - Professor
         * `ta` - TA
+    StateEnum:
+      enum:
+      - processing
+      - failed
+      - ta_review
+      - flagged
+      - prof_review
+      - revising
+      - approved
+      - exported
+      type: string
+      description: |-
+        * `processing` - Processing
+        * `failed` - Failed
+        * `ta_review` - Waiting for TA
+        * `flagged` - Flagged
+        * `prof_review` - Waiting for professor
+        * `revising` - AI revising
+        * `approved` - Approved
+        * `exported` - Exported
     StatusEnum:
       enum:
       - active
@@ -601,6 +1542,43 @@ components:
       description: |-
         * `active` - Active
         * `removed` - Removed
+    UploadFilesRequest:
+      type: object
+      properties:
+        lecture_id:
+          type: string
+          format: uuid
+        files:
+          type: array
+          items:
+            type: string
+            format: binary
+      required:
+      - files
+      - lecture_id
+    UploadFilesResponse:
+      type: object
+      properties:
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/UploadedFile'
+      required:
+      - results
+    UploadedFile:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        filename:
+          type: string
+        s3_key:
+          type: string
+      required:
+      - filename
+      - id
+      - s3_key
     User:
       type: object
       properties:
@@ -633,6 +1611,17 @@ components:
       - id
       - onboarding_completed
       - purdue_verified
+    VersionCreateInput:
+      type: object
+      properties:
+        content:
+          type: string
+        extra: {}
+        note:
+          type: string
+          default: ''
+      required:
+      - content
   securitySchemes:
     cookieAuth:
       type: apiKey
