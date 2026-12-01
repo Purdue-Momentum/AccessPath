@@ -18,6 +18,11 @@ SECRET_KEY = env("DJANGO_SECRET_KEY", default="dev-only-not-secret")
 DEBUG = env.bool("DJANGO_DEBUG", default=True)
 ALLOWED_HOSTS = env.list("DJANGO_ALLOWED_HOSTS", default=["localhost", "127.0.0.1"])
 
+# Origins allowed to make unsafe (POST/PUT/DELETE) requests. Django checks the
+# browser's Origin header against this list for CSRF. The Vite dev server runs
+# at http://localhost:5173; in production set this to the deployed frontend URL.
+CSRF_TRUSTED_ORIGINS = env.list("DJANGO_CSRF_TRUSTED_ORIGINS", default=["http://localhost:5173"])
+
 INSTALLED_APPS = [
     "django.contrib.admin",
     "django.contrib.auth",
@@ -89,20 +94,40 @@ USE_TZ = True
 STATIC_URL = "static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
 
+# Cache backend. Throttling counts requests here, so it needs a defined
+# backend. Local-memory is per-process only; in production this should point at
+# a shared cache (e.g. Redis via the existing REDIS_URL) so throttling counts
+# hold across worker processes.
+CACHES = {
+    "default": {
+        "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+        "LOCATION": "accesspath-local",
+    }
+}
+
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": ["rest_framework.authentication.SessionAuthentication"],
     "DEFAULT_PERMISSION_CLASSES": ["rest_framework.permissions.IsAuthenticated"],
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
+    # Rate for the invite-accept endpoint only (scoped on the view, not global).
+    "DEFAULT_THROTTLE_RATES": {"invite-accept": env("INVITE_ACCEPT_THROTTLE", default="10/min")},
 }
 
 SPECTACULAR_SETTINGS = {
     "TITLE": "AccessPath API",
     "VERSION": "0.1.0",
     "SERVE_INCLUDE_SCHEMA": False,
+    # Two models now have a "status" field. Pin the enum names so the schema stays stable for the frontend.
+    "ENUM_NAME_OVERRIDES": {
+        "StatusEnum": "apps.classes.models.ClassMembership.Status",
+        "ExportStatusEnum": "apps.exports.models.Export.Status",
+    },
 }
 
 # Background jobs. Separate queues so a big PDF never blocks a quick regenerate.
 CELERY_BROKER_URL = env("REDIS_URL", default="redis://localhost:6379/0")
+# Uploads dispatch a chord (convert + extract, then the pipeline), which needs a result backend.
+CELERY_RESULT_BACKEND = env("CELERY_RESULT_BACKEND", default=CELERY_BROKER_URL)
 CELERY_TASK_ALWAYS_EAGER = env.bool("CELERY_TASK_ALWAYS_EAGER", default=False)
 CELERY_TASK_ROUTES = {
     "apps.uploads.tasks.*": {"queue": "convert"},
@@ -123,6 +148,9 @@ S3_PRESIGN_SECONDS = env.int("S3_PRESIGN_SECONDS", default=900)
 ANTHROPIC_API_KEY = env("ANTHROPIC_API_KEY", default=None)
 LLM_STRONG_MODEL = env("LLM_STRONG_MODEL", default="claude-sonnet-5-5")
 LLM_CHEAP_MODEL = env("LLM_CHEAP_MODEL", default="claude-haiku-5-5")
+
+# Invites. How long a class invitation stays valid before it expires.
+INVITE_TTL_HOURS = env.int("INVITE_TTL_HOURS", default=72)
 
 # Uploads
 MAX_UPLOAD_BYTES = env.int("MAX_UPLOAD_BYTES", default=200 * 1024 * 1024)

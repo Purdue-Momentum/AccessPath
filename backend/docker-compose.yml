@@ -34,7 +34,8 @@ services:
     ports: ["6379:6379"]
 
   minio:
-    image: minio/minio:RELEASE.2024-12-18T13-15-44Z
+    # minio/minio is no longer published on Docker Hub; Chainguard's free build is the same server.
+    image: cgr.dev/chainguard/minio:latest
     command: server /data --console-address ":9001"
     ports: ["9000:9000", "9001:9001"]
     volumes: [miniodata:/data]
