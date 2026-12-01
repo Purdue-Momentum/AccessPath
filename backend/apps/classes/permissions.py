@@ -21,6 +21,10 @@ class IsClassMember(BasePermission):
     message = "You are not a member of this class."
 
     def has_permission(self, request, view):
+        # Setting permission_classes replaces the default IsAuthenticated, so check
+        # login here; otherwise a logged-out request crashes membership_for with a 500.
+        if not request.user.is_authenticated:
+            return False
         class_id = view.kwargs.get("class_id")
         return class_id is not None and membership_for(request.user, class_id) is not None
 
@@ -29,5 +33,7 @@ class IsClassProfessor(BasePermission):
     message = "Only professors in this class can do that."
 
     def has_permission(self, request, view):
+        if not request.user.is_authenticated:
+            return False
         m = membership_for(request.user, view.kwargs.get("class_id"))
         return m is not None and m.role == ClassMembership.Role.PROFESSOR
