@@ -16,3 +16,63 @@ body {
     Helvetica, Arial, sans-serif;
   -webkit-font-smoothing: antialiased;
 }
+
+/* ──────────────────────────────────────────────────────────────────────────
+   Dark mode (tier 3 baseline).
+   A global re-skin scoped under `.dark` on <html>. Rather than adding dark:
+   variants to every component, we override the dominant color utilities the
+   app uses most. Accent colors (blue panels, status badges) keep their hues.
+   ────────────────────────────────────────────────────────────────────────── */
+html.dark {
+  color-scheme: dark;
+}
+
+/* Page + body surfaces */
+html.dark body {
+  background-color: #0b1220;
+  color: #e5e7eb;
+}
+
+/* Surfaces: cards, panels, headers */
+html.dark .bg-white { background-color: #111827 !important; }
+html.dark .bg-gray-50 { background-color: #0f172a !important; }
+html.dark .bg-gray-100 { background-color: #1f2937 !important; }
+html.dark .bg-gray-200 { background-color: #374151 !important; }
+
+/* Text */
+html.dark .text-gray-900 { color: #f3f4f6 !important; }
+html.dark .text-gray-800 { color: #e5e7eb !important; }
+html.dark .text-gray-700 { color: #d1d5db !important; }
+html.dark .text-gray-600 { color: #b6bdc8 !important; }
+html.dark .text-gray-500 { color: #9ca3af !important; }
+html.dark .text-gray-400 { color: #8b93a1 !important; }
+
+/* Borders / dividers */
+html.dark .border-gray-100 { border-color: #1f2937 !important; }
+html.dark .border-gray-200 { border-color: #2b3647 !important; }
+html.dark .border-gray-300 { border-color: #3a4556 !important; }
+html.dark .divide-gray-100 > :not([hidden]) ~ :not([hidden]) { border-color: #1f2937 !important; }
+
+/* Hover states that assume a light background */
+html.dark .hover\:bg-gray-50:hover { background-color: #1a2436 !important; }
+html.dark .hover\:bg-gray-100:hover { background-color: #233045 !important; }
+
+/* Soft blue surfaces (active sidebar item, highlighted draft) read better darker */
+html.dark .bg-blue-50 { background-color: #17233b !important; }
+html.dark .border-blue-200 { border-color: #2a3f63 !important; }
+
+/* Form controls */
+html.dark input,
+html.dark textarea,
+html.dark select {
+  background-color: #0f172a !important;
+  color: #e5e7eb !important;
+  border-color: #3a4556 !important;
+}
+html.dark input::placeholder,
+html.dark textarea::placeholder { color: #6b7280 !important; }
+
+/* Link / accent blue — dark mode only. Light mode keeps the default Tailwind blues. */
+html.dark .text-blue-700 { color: #277df5 !important; }  /* links: Audit log, Open/Review/Resolve, etc. */
+html.dark .text-blue-800 { color: #277df5 !important; }  /* active sidebar tab */
+html.dark .text-blue-900 { color: #277df5 !important; }  /* AccessPath wordmark */

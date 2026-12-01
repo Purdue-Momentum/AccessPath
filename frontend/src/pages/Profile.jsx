@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { courses as demoCourses } from "../data/demo.js";
 import Modal from "../components/Modal.jsx";
+import { getTheme, setTheme } from "../lib/theme.js";
 
 export default function Profile() {
   // Profile information
@@ -8,6 +9,7 @@ export default function Profile() {
   const [university, setUniversity] = useState("");
   const [role, setRole] = useState("professor"); // "professor" | "ta"
   const [savedFlash, setSavedFlash] = useState(false);
+  const [dark, setDark] = useState(getTheme() === "dark");
 
   // Courses (local, demo-only)
   const [courses, setCourses] = useState(demoCourses);
@@ -24,6 +26,12 @@ export default function Profile() {
   const handleSaveProfile = () => {
     setSavedFlash(true);
     setTimeout(() => setSavedFlash(false), 1800);
+  };
+
+  const toggleDark = () => {
+    const next = dark ? "light" : "dark";
+    setDark(!dark);
+    setTheme(next);
   };
 
   const handleCreate = () => {
@@ -108,6 +116,29 @@ export default function Profile() {
             className="rounded-lg bg-blue-900 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-800 transition-colors"
           >
             {savedFlash ? "Saved ✓" : "Save profile"}
+          </button>
+        </div>
+
+        {/* Dark mode toggle */}
+        <div className="mt-5 flex items-center justify-between border-t border-gray-100 pt-4">
+          <div>
+            <div className="text-sm font-medium text-gray-700">Dark mode</div>
+            <p className="text-xs text-gray-400">Switch between light and dark appearance.</p>
+          </div>
+          <button
+            onClick={toggleDark}
+            role="switch"
+            aria-checked={dark}
+            aria-label="Toggle dark mode"
+            className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
+              dark ? "bg-blue-600" : "bg-gray-300"
+            }`}
+          >
+            <span
+              className={`inline-block h-5 w-5 transform rounded-full bg-white transition-transform ${
+                dark ? "translate-x-5" : "translate-x-0.5"
+              }`}
+            />
           </button>
         </div>
       </div>
