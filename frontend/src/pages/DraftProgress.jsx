@@ -1,8 +1,16 @@
-import { useState } from "react";
-import { useNavigate } from "react-router-dom";
-import Modal from "../components/Modal.jsx";
+import { useEffect, useState } from "react";
+import { Link, useParams } from "react-router-dom";
+import { apiGet, originalUrl } from "../lib/api.js";
+import { COURSE_LABEL, fileTypeLabel, formatDateTime, formatSize, formatTime } from "../lib/format.js";
+import { displayName, useSession } from "../lib/session.jsx";
 
-function CheckIcon({ done }) {
+function CheckIcon({ done, failed }) {
+  if (failed)
+    return (
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5} className="text-red-600 flex-shrink-0" aria-hidden="true">
+        <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+      </svg>
+    );
   if (done)
     return (
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5} className="text-blue-700 flex-shrink-0">
@@ -32,69 +40,99 @@ function ShieldIcon() {
   );
 }
 
-const steps = [
-  { id: "extract", label: "Original saved & text extracted", detail: "12 of 12 pages complete" },
-  { id: "headings", label: "Headings & reading order", detail: "Structure drafted" },
-  { id: "figures", label: "Figures & equations", detail: "Equation 1 needs context" },
-  { id: "assemble", label: "Assemble draft for human review", detail: "Not started" },
+// Pipeline stages in order; labels shown to the user.
+const STAGES = [
+  { stage: "convert", label: "Original saved & text extracted" },
+  { stage: "extract", label: "Figures & equations found" },
+  { stage: "process", label: "AI draft of accessible text, equations & descriptions" },
 ];
 
-const activityLog = [
-  { time: "09:12:06 EDT", msg: "Paused on Equation 1, page 5." },
-  { time: "09:11:48 EDT", msg: "Figure 2 trend description drafted." },
-  { time: "09:11:20 EDT", msg: "Reading order extracted." },
-  { time: "09:10:04 EDT", msg: "Original stored securely." },
-];
+const STATUS_WORD = { queued: "Waiting", running: "In progress", succeeded: "Done", failed: "Failed" };
 
 export default function DraftProgress() {
-  const navigate = useNavigate();
-  const [contextAnswer, setContextAnswer] = useState("");
-  const [contextOpen, setContextOpen] = useState(false);
-  // false = plain question (variant A); true = with reviewer comments (variant B)
-  const [withComments, setWithComments] = useState(false);
+  const { id } = useParams();
+  const { classes } = useSession();
+  const [doc, setDoc] = useState(null);
+  const [status, setStatus] = useState(null);
+  const [events, setEvents] = useState([]);
+  const [error, setError] = useState(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    let timer;
+    apiGet(`/documents/${id}`).then((d) => { if (!cancelled) setDoc(d); }).catch(() => {});
+    const poll = async () => {
+      try {
+        const [s, a] = await Promise.all([apiGet(`/documents/${id}/status`), apiGet(`/documents/${id}/audit`)]);
+        if (cancelled) return;
+        setStatus(s);
+        setEvents(a);
+        setError(null);
+        if (!s.done) timer = setTimeout(poll, 2000);
+      } catch (err) {
+        if (cancelled) return;
+        setError(err.status === 404 ? "This document doesn't exist or isn't in your courses." : err.message);
+        if (err.status !== 404) timer = setTimeout(poll, 5000);
+      }
+    };
+    poll();
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [id]);
+
+  if (error && !status) return <div className="p-8" role="alert"><p className="text-sm text-red-700">{error}</p></div>;
+  if (!status) return <div className="p-8 text-sm text-gray-500" role="status">Loading progress…</div>;
+
+  const course = doc ? classes.find((c) => c.id === doc.class_id) : null;
+  const byStage = Object.fromEntries(status.jobs.map((j) => [j.stage, j]));
+  const failed = status.pipeline_status === "failed" || status.pipeline_status === "rejected";
+  const ready = status.pipeline_status === "ready";
+  const badge = failed
+    ? { text: "Failed", cls: "bg-red-100 text-red-800" }
+    : ready
+      ? { text: "Draft ready for human review", cls: "bg-green-100 text-green-800" }
+      : { text: "Working", cls: "bg-blue-100 text-blue-800" };
 
   return (
     <div className="p-8">
       {/* Breadcrumb */}
-      <div className="text-sm text-blue-700 font-medium mb-2">BIOL 11000 · Fundamentals of Biology</div>
+      <div className="text-sm text-blue-700 font-medium mb-2">{COURSE_LABEL(course)}</div>
 
-      <h1 className="text-3xl font-bold text-gray-900 mb-1">Creating your accessible draft</h1>
+      <h1 className="text-3xl font-bold text-gray-900 mb-1">
+        {ready ? "Your accessible draft is ready" : failed ? "We couldn't create the draft" : "Creating your accessible draft"}
+      </h1>
       <p className="text-sm text-gray-500 mb-6">
-        Week 4 — Photosynthesis · Draft v1 · Started by TA Name at 09:10 EDT
+        {doc?.filename}{doc ? ` · Started by ${displayName(doc.uploaded_by)} at ${formatDateTime(doc.created_at)}` : ""}
       </p>
 
       <div className="grid grid-cols-3 gap-5">
         {/* Main progress column */}
         <div className="col-span-2 flex flex-col gap-5">
-          {/* Progress card */}
           <div className="rounded-xl border border-gray-200 bg-white p-6">
             <div className="flex items-center justify-between mb-3">
-              <span className="rounded-full bg-yellow-100 text-yellow-800 text-xs font-semibold px-3 py-1">
-                Paused · Needs your input
-              </span>
-              <span className="text-2xl font-bold text-blue-800">68%</span>
+              <span className={`rounded-full text-xs font-semibold px-3 py-1 ${badge.cls}`} role="status">{badge.text}</span>
+              <span className="text-2xl font-bold text-blue-800">{status.progress}%</span>
             </div>
 
-            {/* Progress bar */}
-            <div className="h-2 bg-gray-200 rounded-full mb-4 overflow-hidden">
-              <div className="h-full bg-blue-700 rounded-full" style={{ width: "68%" }} />
+            <div className="h-2 bg-gray-200 rounded-full mb-4 overflow-hidden" role="progressbar"
+              aria-valuenow={status.progress} aria-valuemin={0} aria-valuemax={100} aria-label="Draft progress">
+              <div className={`h-full rounded-full transition-all ${failed ? "bg-red-500" : "bg-blue-700"}`} style={{ width: `${status.progress}%` }} />
             </div>
 
-            <p className="text-sm text-gray-600 mb-5">~2 minutes remaining</p>
-
-            {/* Steps */}
-            <div className="flex flex-col gap-3">
-              {steps.map((step, i) => {
-                const isDone = i < 2;
-                const isActive = i === 2;
+            <div className="flex flex-col gap-3 mt-5">
+              {STAGES.map(({ stage, label }) => {
+                const job = byStage[stage];
+                const st = job?.status || "queued";
                 return (
-                  <div key={step.id} className="flex items-start gap-3">
-                    {isDone ? <CheckIcon done /> : isActive ? <SpinnerIcon /> : <CheckIcon done={false} />}
+                  <div key={stage} className="flex items-start gap-3">
+                    {st === "running" ? <SpinnerIcon /> : <CheckIcon done={st === "succeeded"} failed={st === "failed"} />}
                     <div>
-                      <div className={`text-sm font-semibold ${isDone ? "text-gray-700" : isActive ? "text-blue-800" : "text-gray-400"}`}>
-                        {step.label}
+                      <div className={`text-sm font-semibold ${st === "succeeded" ? "text-gray-700" : st === "running" ? "text-blue-800" : st === "failed" ? "text-red-700" : "text-gray-400"}`}>
+                        {label}
                       </div>
-                      <div className="text-xs text-gray-500">{step.detail}</div>
+                      <div className="text-xs text-gray-500">
+                        {STATUS_WORD[st]}{job?.finished_at ? ` · ${formatTime(job.finished_at)}` : ""}
+                        {job?.error ? ` · ${job.error}` : ""}
+                      </div>
                     </div>
                   </div>
                 );
@@ -102,41 +140,37 @@ export default function DraftProgress() {
             </div>
           </div>
 
-          {/* Context needed — opens as a dialog */}
-          <div className="rounded-xl border border-yellow-200 bg-yellow-50 p-6">
-            <div className="flex items-center justify-between">
+          {ready && (
+            <div className="rounded-xl border border-green-200 bg-green-50 p-6 flex items-center justify-between">
               <div>
-                <h2 className="font-semibold text-gray-900">Context needed: Equation 1</h2>
+                <h2 className="font-semibold text-gray-900">Ready for human review</h2>
                 <p className="text-xs text-gray-600 mt-0.5">
-                  The conversion paused on page 5. Open the question to resume.
+                  {doc?.review?.total ?? "The"} piece{doc?.review?.total === 1 ? "" : "s"} drafted. A TA reviews each one, then a professor approves.
                 </p>
               </div>
-              <div className="flex items-center gap-2">
-                <button
-                  onClick={() => { setWithComments(false); setContextOpen(true); }}
-                  className="rounded-lg bg-blue-900 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800 transition-colors"
-                >
-                  Open question
-                </button>
-                <button
-                  onClick={() => { setWithComments(true); setContextOpen(true); }}
-                  className="rounded-lg border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 transition-colors"
-                >
-                  With comments
-                </button>
-              </div>
+              <Link to={`/review/${id}`} className="rounded-lg bg-blue-900 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800 transition-colors">
+                Review draft
+              </Link>
             </div>
-          </div>
+          )}
+          {failed && (
+            <div className="rounded-xl border border-red-200 bg-red-50 p-6" role="alert">
+              <h2 className="font-semibold text-gray-900">What went wrong</h2>
+              <p className="text-sm text-red-700 mt-1 whitespace-pre-line">{status.error || "Processing failed."}</p>
+              <p className="text-xs text-gray-600 mt-3">
+                Check that the file opens on your computer and is a PDF, Word (.docx), PowerPoint (.pptx) or image, then <Link to="/upload" className="font-semibold text-blue-700 hover:underline">upload it again</Link>.
+              </p>
+            </div>
+          )}
         </div>
 
         {/* Right sidebar */}
         <div className="flex flex-col gap-5">
-          {/* Document info */}
           <div className="rounded-xl border border-gray-200 bg-white p-5">
-            <h3 className="font-semibold text-gray-900 mb-2">Week 4 — Photosynthesis</h3>
-            <p className="text-xs text-gray-500 mb-1">BIOL 11000 · Instructor Name</p>
-            <p className="text-xs text-gray-500 mb-4">Week_04_Photosynthesis.pdf · 12 pages · 4.8 MB</p>
-
+            <h3 className="font-semibold text-gray-900 mb-2">{doc?.lecture?.title}</h3>
+            <p className="text-xs text-gray-500 mb-4">
+              {doc ? `${doc.filename} · ${fileTypeLabel(doc.filename)} · ${formatSize(doc.size_bytes)}` : ""}
+            </p>
             <div className="flex items-start gap-2 mb-2">
               <ShieldIcon />
               <div>
@@ -146,80 +180,22 @@ export default function DraftProgress() {
                 </p>
               </div>
             </div>
-
-            <button className="text-xs text-blue-700 hover:underline mt-2">View original →</button>
-            <p className="text-xs text-gray-400 mt-2">Last update · 09:12:06 EDT</p>
+            <a href={originalUrl(id)} target="_blank" rel="noreferrer" className="text-xs text-blue-700 hover:underline mt-2 inline-block">View original →</a>
           </div>
 
-          {/* Live activity */}
           <div className="rounded-xl border border-gray-200 bg-white p-5">
             <h3 className="font-semibold text-gray-900 mb-3">Live activity</h3>
-            <div className="flex flex-col gap-3">
-              {activityLog.map((item, i) => (
+            <div className="flex flex-col gap-3" aria-live="polite">
+              {events.slice(0, 8).map((item, i) => (
                 <div key={i}>
-                  <div className="text-xs font-semibold text-blue-700">{item.time}</div>
-                  <div className="text-xs text-gray-600">{item.msg}</div>
+                  <div className="text-xs font-semibold text-blue-700">{formatTime(item.at)}</div>
+                  <div className="text-xs text-gray-600">{item.detail}</div>
                 </div>
               ))}
             </div>
           </div>
         </div>
       </div>
-
-      {/* Context needed dialog (variants A/B) */}
-      <Modal open={contextOpen} onClose={() => setContextOpen(false)} maxWidth="max-w-md">
-        <div className="flex items-start justify-between mb-4">
-          <h2 className="text-lg font-semibold text-gray-900">Context needed: Equation 1</h2>
-          <span className="rounded bg-blue-50 px-2 py-0.5 text-xs font-medium text-blue-700">Page 5</span>
-        </div>
-
-        <div className="rounded-lg bg-gray-50 border border-gray-200 p-4 mb-4">
-          <div className="text-xs text-blue-700 font-medium mb-2">Equation 1 · Page 5</div>
-          <div className="text-lg font-semibold text-gray-900 font-mono leading-relaxed">
-            6CO₂ + 6H₂O + light →
-            <br />
-            C₆H₁₂O₆ + 6O₂
-          </div>
-        </div>
-
-        <p className="text-sm text-gray-700 mb-4">
-          The oxygen subscript is unclear in the scan. Does the product read “6O₂” (six oxygen molecules)?
-        </p>
-
-        {withComments ? (
-          <>
-            <div className="text-center text-sm font-semibold text-gray-700 mb-2">Comments:</div>
-            <textarea
-              value={contextAnswer}
-              onChange={(e) => setContextAnswer(e.target.value)}
-              rows={3}
-              className="w-full rounded-lg border border-gray-300 px-4 py-2.5 text-sm text-gray-700 mb-4 focus:border-blue-500 focus:outline-none resize-none"
-              placeholder="All changes are bad, redo."
-            />
-            <button
-              onClick={() => navigate(`/review/week4-photosynthesis`)}
-              className="rounded-lg bg-blue-900 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-800 transition-colors"
-            >
-              Add context &amp; resume
-            </button>
-          </>
-        ) : (
-          <div className="flex justify-center gap-3">
-            <button
-              onClick={() => navigate(`/review/week4-photosynthesis`)}
-              className="rounded-lg bg-blue-900 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-800 transition-colors"
-            >
-              Add context &amp; resume
-            </button>
-            <button
-              onClick={() => navigate(`/review/week4-photosynthesis`)}
-              className="rounded-lg border border-gray-300 px-5 py-2.5 text-sm font-medium text-gray-700 hover:bg-gray-50 transition-colors"
-            >
-              Continue
-            </button>
-          </div>
-        )}
-      </Modal>
     </div>
   );
 }

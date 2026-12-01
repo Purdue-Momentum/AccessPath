@@ -1,14 +1,17 @@
-﻿from django.db import transaction
+import uuid
+
+from django.db import transaction
 from django.db.models import F, Max
 from django.shortcuts import get_object_or_404
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import generics, status
-from rest_framework.exceptions import PermissionDenied
+from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.classes.models import ClassMembership
 from apps.classes.permissions import IsClassMember, IsClassProfessor, membership_for
+from apps.pipeline.service import RevisionError, revise
 
 from .models import Comment, Node, NodeVersion, ReviewAction
 from .serializers import (
@@ -43,6 +46,8 @@ class NodeListView(generics.ListAPIView):
             OpenApiParameter(name="state", type=str, required=False),
             OpenApiParameter(name="lecture", type=str, required=False),
             OpenApiParameter(name="kind", type=str, required=False),
+            OpenApiParameter(name="source_file", type=str, required=False,
+                             description="Only nodes from this uploaded file (documents/{id})."),
         ]
     )
     def get(self, request, *args, **kwargs):
@@ -53,6 +58,12 @@ class NodeListView(generics.ListAPIView):
         state = self.request.query_params.get("state")
         lecture = self.request.query_params.get("lecture")
         kind = self.request.query_params.get("kind")
+        source_file = self.request.query_params.get("source_file")
+        if source_file:
+            try:
+                qs = qs.filter(document__source_file_id=uuid.UUID(source_file))
+            except ValueError:
+                raise ValidationError({"source_file": "Not a valid id."}) from None
         if state:
             qs = qs.filter(state=state)
         if lecture:
@@ -133,6 +144,8 @@ class NodeVersionCreateView(APIView):
 
 class BaseNodeActionView(APIView):
     action_name = None
+    # Actions that hand the node to the AI to redo (Lane C's revise()).
+    AI_ACTIONS = {ReviewAction.Action.REGENERATE, ReviewAction.Action.SEND_BACK}
 
     @extend_schema(request=ActionInputSerializer, responses=NodeDetailSerializer)
     def post(self, request, node_id):
@@ -157,7 +170,11 @@ class BaseNodeActionView(APIView):
                         author=request.user,
                         text=comment.strip(),
                     )
-        except TransitionError as e:
+                if self.action_name in self.AI_ACTIONS:
+                    # Queue the AI redo; it runs after this transaction commits and
+                    # review.state_machine.finish_revision returns the node to review.
+                    revise(node.id, comment, requested_by=request.user)
+        except (TransitionError, RevisionError) as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
         node.refresh_from_db()

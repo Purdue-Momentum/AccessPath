@@ -55,3 +55,43 @@ def bulk_approve(nodes: list[Node], *, actor) -> list[ReviewAction]:
         if not_ready:
             raise TransitionError(f"{len(not_ready)} of these nodes are not waiting for a professor yet.")
         return [transition(n, A.APPROVE, actor=actor, role=PROFESSOR) for n in nodes]
+
+
+# States the AI is working in after a regenerate or send-back.
+AI_WORKING = {S.PROCESSING, S.REVISING}
+
+
+def finish_revision(revision_id) -> Node | None:
+    """
+    Close the loop after the AI prepared (or failed to prepare) a revision.
+
+    Ready  -> the new AI version becomes current and the node returns to TA review.
+    Failed -> the node keeps its current version and is flagged with the reason, so a
+              person sees it instead of the node sitting in "processing" forever.
+    Stale  -> nothing; someone changed the node while the AI worked.
+
+    This is a system step, not a person's action, so it records a NodeVersion
+    (via apply_revision) but no ReviewAction. Called by review.signals when the
+    revise_node worker task finishes.
+    """
+    from apps.pipeline.models import RevisionDraft
+    from apps.pipeline.service import apply_revision
+
+    with transaction.atomic():
+        revision = RevisionDraft.objects.select_for_update().get(pk=revision_id)
+        node = Node.objects.select_for_update().get(pk=revision.node_id)
+        if node.state not in AI_WORKING or node.current_version_id != revision.base_version_id:
+            return None
+        if revision.status == "ready":
+            node.state = S.TA_REVIEW
+            node.flag_reason = ""
+            node.save(update_fields=["state", "flag_reason", "updated_at"])
+            apply_revision(revision.pk)
+        elif revision.status == "failed":
+            node.state = S.FLAGGED
+            node.flag_reason = f"AI revision failed: {revision.error or 'unknown error'}"
+            node.save(update_fields=["state", "flag_reason", "updated_at"])
+        else:
+            return None
+    node.refresh_from_db()
+    return node

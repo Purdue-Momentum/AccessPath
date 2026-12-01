@@ -49,6 +49,8 @@ class ReviewActionSerializer(serializers.ModelSerializer):
 
 class NodeSerializer(serializers.ModelSerializer):
     current_version = NodeVersionSerializer(read_only=True)
+    source_file = serializers.UUIDField(source="document.source_file_id", read_only=True,
+                                        help_text="The uploaded file (documents/{id}) this node came from.")
 
     class Meta:
         model = Node
@@ -57,6 +59,7 @@ class NodeSerializer(serializers.ModelSerializer):
             "klass",
             "lecture",
             "document",
+            "source_file",
             "order",
             "kind",
             "state",

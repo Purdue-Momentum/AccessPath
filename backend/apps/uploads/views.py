@@ -1,15 +1,18 @@
 import hashlib
 import os
+import urllib.parse
 import uuid
 
 import magic
 from celery import chord
 from django.core.exceptions import ValidationError
 from django.db import transaction
+from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
 from drf_spectacular.types import OpenApiTypes
-from drf_spectacular.utils import extend_schema, extend_schema_field, inline_serializer
-from rest_framework import serializers, status
+from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema_field, inline_serializer
+from rest_framework import generics, serializers, status
+from rest_framework.exceptions import ValidationError as DRFValidationError
 from rest_framework.parsers import MultiPartParser
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -17,9 +20,16 @@ from rest_framework.views import APIView
 from apps.classes.models import Class, Lecture
 from apps.classes.permissions import IsClassMember
 from apps.pipeline.tasks import process_document
-from apps.storage.s3 import class_key, put_bytes
+from apps.storage.s3 import MissingObject, class_key, get_bytes, put_bytes
 
 from .models import ParsedDocument, ProcessingJob, SourceFile
+from .serializers import (
+    AuditEventSerializer,
+    DocumentDetailSerializer,
+    DocumentSerializer,
+    DocumentStatusSerializer,
+)
+from .services import audit_events, documents_for_class, get_document_for, pipeline_status, progress
 from .tasks import convert_source_file, extract_source_file
 
 
@@ -154,3 +164,91 @@ class UploadFiles(APIView):
             transaction.on_commit(dispatch)
         
         return Response({"results": results}, status=status.HTTP_201_CREATED)
+
+class DocumentList(generics.ListAPIView):
+    """GET every uploaded file in a class, newest first. Members only."""
+
+    serializer_class = DocumentSerializer
+    permission_classes = [IsClassMember]
+
+    @extend_schema(
+        parameters=[OpenApiParameter(name="lecture", type=OpenApiTypes.UUID, required=False,
+                                     description="Only files uploaded to this lecture.")]
+    )
+    def get(self, request, *args, **kwargs):
+        return super().get(request, *args, **kwargs)
+
+    def get_queryset(self):
+        qs = documents_for_class(self.kwargs["class_id"])
+        lecture = self.request.query_params.get("lecture")
+        if lecture:
+            try:
+                qs = qs.filter(lecture_id=uuid.UUID(lecture))
+            except ValueError:
+                raise DRFValidationError({"lecture": "Not a valid id."}) from None
+        return qs
+
+
+class DocumentDetail(APIView):
+    """GET one uploaded file with its pipeline stages and review counts."""
+
+    @extend_schema(responses=DocumentDetailSerializer)
+    def get(self, request, document_id):
+        source_file = get_document_for(request.user, document_id)
+        return Response(DocumentDetailSerializer(source_file).data)
+
+
+class DocumentStatus(APIView):
+    """GET a small progress payload, meant to be polled while the file is processed."""
+
+    @extend_schema(responses=DocumentStatusSerializer)
+    def get(self, request, document_id):
+        source_file = get_document_for(request.user, document_id)
+        jobs, percent = progress(source_file)
+        state = pipeline_status(source_file)
+        failed_job = next((j for j in jobs if j.status == ProcessingJob.Status.FAILED), None)
+        return Response(DocumentStatusSerializer({
+            "id": source_file.id,
+            "pipeline_status": state,
+            "progress": percent,
+            "done": state != "processing",
+            "error": source_file.error or (failed_job.error if failed_job else ""),
+            "jobs": jobs,
+        }).data)
+
+
+class DocumentAudit(APIView):
+    """GET the audit timeline for one file: upload, pipeline, AI drafts, edits, review actions."""
+
+    @extend_schema(responses=AuditEventSerializer(many=True))
+    def get(self, request, document_id):
+        source_file = get_document_for(request.user, document_id)
+        return Response(AuditEventSerializer(audit_events(source_file), many=True).data)
+
+
+class DocumentOriginal(APIView):
+    """
+    GET the original uploaded file, unchanged. Members of its class only.
+
+    Served through Django (not a presigned S3 link) so it works with the local MinIO,
+    whose address is only reachable inside Docker. ?download=1 saves instead of opening.
+    """
+
+    @extend_schema(
+        parameters=[OpenApiParameter(name="download", type=OpenApiTypes.BOOL, required=False)],
+        responses={(200, "application/octet-stream"): OpenApiTypes.BINARY},
+    )
+    def get(self, request, document_id):
+        source_file = get_document_for(request.user, document_id)
+        try:
+            data = get_bytes(source_file.s3_key)
+        except MissingObject:
+            return Response({"detail": "The original file is missing from storage."}, status=status.HTTP_404_NOT_FOUND)
+        response = HttpResponse(data, content_type=source_file.detected_type or "application/octet-stream")
+        disposition = "attachment" if request.query_params.get("download") in ("1", "true") else "inline"
+        quoted = urllib.parse.quote(source_file.original_name)
+        response["Content-Disposition"] = f"{disposition}; filename*=UTF-8''{quoted}"
+        response["X-Content-Type-Options"] = "nosniff"
+        # Previewed in an <iframe> on our own pages; still refuses framing by other sites.
+        response["X-Frame-Options"] = "SAMEORIGIN"
+        return response

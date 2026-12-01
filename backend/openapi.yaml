@@ -54,6 +54,36 @@ paths:
               schema:
                 $ref: '#/components/schemas/User'
           description: ''
+  /api/v1/auth/signup:
+    post:
+      operationId: v1_auth_signup_create
+      description: |-
+        Create an account and log in. purdue_verified stays false until email
+        verification exists (Engineer A).
+      tags:
+      - v1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Signup'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/Signup'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/Signup'
+        required: true
+      security:
+      - cookieAuth: []
+      - {}
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+          description: ''
   /api/v1/classes:
     get:
       operationId: v1_classes_list
@@ -96,6 +126,36 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Class'
+          description: ''
+  /api/v1/classes/{class_id}/documents:
+    get:
+      operationId: v1_classes_documents_list
+      description: GET every uploaded file in a class, newest first. Members only.
+      parameters:
+      - in: path
+        name: class_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: query
+        name: lecture
+        schema:
+          type: string
+          format: uuid
+        description: Only files uploaded to this lecture.
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Document'
           description: ''
   /api/v1/classes/{class_id}/exports/{export_id}:
     get:
@@ -153,6 +213,44 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Download'
+          description: ''
+        '409':
+          description: No response body
+  /api/v1/classes/{class_id}/exports/{export_id}/file:
+    get:
+      operationId: v1_classes_exports_file_retrieve
+      description: |-
+        GET the finished accessible HTML itself. ?download=1 saves it instead of opening it.
+
+        Served through Django rather than a presigned S3 link, so it also works with the
+        local MinIO, whose address is only reachable inside Docker.
+      parameters:
+      - in: path
+        name: class_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: query
+        name: download
+        schema:
+          type: boolean
+      - in: path
+        name: export_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            text/html:
+              schema:
+                type: string
           description: ''
         '409':
           description: No response body
@@ -521,6 +619,11 @@ paths:
         schema:
           type: string
       - in: query
+        name: source_file
+        schema:
+          type: string
+        description: Only nodes from this uploaded file (documents/{id}).
+      - in: query
         name: state
         schema:
           type: string
@@ -598,6 +701,107 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/Node'
+          description: ''
+  /api/v1/documents/{document_id}:
+    get:
+      operationId: v1_documents_retrieve
+      description: GET one uploaded file with its pipeline stages and review counts.
+      parameters:
+      - in: path
+        name: document_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DocumentDetail'
+          description: ''
+  /api/v1/documents/{document_id}/audit:
+    get:
+      operationId: v1_documents_audit_list
+      description: 'GET the audit timeline for one file: upload, pipeline, AI drafts,
+        edits, review actions.'
+      parameters:
+      - in: path
+        name: document_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/AuditEvent'
+          description: ''
+  /api/v1/documents/{document_id}/original:
+    get:
+      operationId: v1_documents_original_retrieve
+      description: |-
+        GET the original uploaded file, unchanged. Members of its class only.
+
+        Served through Django (not a presigned S3 link) so it works with the local MinIO,
+        whose address is only reachable inside Docker. ?download=1 saves instead of opening.
+      parameters:
+      - in: path
+        name: document_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: query
+        name: download
+        schema:
+          type: boolean
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+          description: ''
+  /api/v1/documents/{document_id}/status:
+    get:
+      operationId: v1_documents_status_retrieve
+      description: GET a small progress payload, meant to be polled while the file
+        is processed.
+      parameters:
+      - in: path
+        name: document_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DocumentStatus'
           description: ''
   /api/v1/invites/{token}/accept:
     post:
@@ -928,6 +1132,55 @@ components:
         comment:
           type: string
           default: ''
+    ActorTypeEnum:
+      enum:
+      - person
+      - ai
+      - system
+      type: string
+      description: |-
+        * `person` - person
+        * `ai` - ai
+        * `system` - system
+    AuditEvent:
+      type: object
+      properties:
+        at:
+          type: string
+          format: date-time
+        type:
+          type: string
+          description: 'uploaded, convert_succeeded / extract_failed / process_succeeded
+            ..., ai_draft, edited, or a review action: approve, edit, flag, unflag,
+            send_back, regenerate.'
+        actor:
+          allOf:
+          - $ref: '#/components/schemas/Person'
+          nullable: true
+        actor_type:
+          $ref: '#/components/schemas/ActorTypeEnum'
+        role:
+          type: string
+          nullable: true
+          description: Role in the class at the time, for review actions.
+        node_id:
+          type: string
+          format: uuid
+          nullable: true
+        version:
+          type: integer
+          nullable: true
+        detail:
+          type: string
+      required:
+      - actor
+      - actor_type
+      - at
+      - detail
+      - node_id
+      - role
+      - type
+      - version
     AuthorTypeEnum:
       enum:
       - ai
@@ -1015,6 +1268,164 @@ components:
       - id
       - node
       - text
+    Document:
+      type: object
+      description: One uploaded file, as shown in the course documents list.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        class_id:
+          type: string
+          format: uuid
+          readOnly: true
+        filename:
+          type: string
+        extension:
+          type: string
+          maxLength: 20
+        detected_type:
+          type: string
+          maxLength: 100
+        size_bytes:
+          type: integer
+          maximum: 9223372036854775807
+          minimum: -9223372036854775808
+          format: int64
+        lecture:
+          $ref: '#/components/schemas/LectureRef'
+        uploaded_by:
+          allOf:
+          - $ref: '#/components/schemas/Person'
+          readOnly: true
+        status:
+          $ref: '#/components/schemas/SourceFileStatusEnum'
+        pipeline_status:
+          type: string
+          readOnly: true
+        review:
+          allOf:
+          - $ref: '#/components/schemas/NodeCounts'
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - class_id
+      - created_at
+      - extension
+      - filename
+      - id
+      - lecture
+      - pipeline_status
+      - review
+      - updated_at
+      - uploaded_by
+    DocumentDetail:
+      type: object
+      description: A document plus its pipeline stages and any error.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        class_id:
+          type: string
+          format: uuid
+          readOnly: true
+        filename:
+          type: string
+        extension:
+          type: string
+          maxLength: 20
+        detected_type:
+          type: string
+          maxLength: 100
+        size_bytes:
+          type: integer
+          maximum: 9223372036854775807
+          minimum: -9223372036854775808
+          format: int64
+        lecture:
+          $ref: '#/components/schemas/LectureRef'
+        uploaded_by:
+          allOf:
+          - $ref: '#/components/schemas/Person'
+          readOnly: true
+        status:
+          $ref: '#/components/schemas/SourceFileStatusEnum'
+        pipeline_status:
+          type: string
+          readOnly: true
+        review:
+          allOf:
+          - $ref: '#/components/schemas/NodeCounts'
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+        error:
+          type: string
+        jobs:
+          type: array
+          items:
+            $ref: '#/components/schemas/ProcessingJob'
+          readOnly: true
+        progress:
+          type: integer
+          readOnly: true
+      required:
+      - class_id
+      - created_at
+      - extension
+      - filename
+      - id
+      - jobs
+      - lecture
+      - pipeline_status
+      - progress
+      - review
+      - updated_at
+      - uploaded_by
+    DocumentStatus:
+      type: object
+      description: Small payload for polling while a file is processed.
+      properties:
+        id:
+          type: string
+          format: uuid
+        pipeline_status:
+          type: string
+        progress:
+          type: integer
+          description: Percent of pipeline stages finished, 0-100.
+        done:
+          type: boolean
+          description: True once nothing is left to wait for.
+        error:
+          type: string
+        jobs:
+          type: array
+          items:
+            $ref: '#/components/schemas/ProcessingJob'
+      required:
+      - done
+      - error
+      - id
+      - jobs
+      - pipeline_status
+      - progress
     Download:
       type: object
       properties:
@@ -1157,6 +1568,17 @@ components:
       - created_at
       - id
       - title
+    LectureRef:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        title:
+          type: string
+      required:
+      - id
+      - title
     Login:
       type: object
       properties:
@@ -1219,6 +1641,11 @@ components:
           type: string
           format: uuid
           readOnly: true
+        source_file:
+          type: string
+          format: uuid
+          readOnly: true
+          description: The uploaded file (documents/{id}) this node came from.
         order:
           type: integer
           readOnly: true
@@ -1269,9 +1696,35 @@ components:
       - klass
       - lecture
       - order
+      - source_file
       - source_ref
       - state
       - updated_at
+    NodeCounts:
+      type: object
+      properties:
+        total:
+          type: integer
+        processing:
+          type: integer
+        awaiting_review:
+          type: integer
+        flagged:
+          type: integer
+        failed:
+          type: integer
+        approved:
+          type: integer
+        exported:
+          type: integer
+      required:
+      - approved
+      - awaiting_review
+      - exported
+      - failed
+      - flagged
+      - processing
+      - total
     NodeDetail:
       type: object
       properties:
@@ -1453,6 +1906,55 @@ components:
       properties:
         role:
           $ref: '#/components/schemas/RoleEnum'
+    Person:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        email:
+          type: string
+          format: email
+      required:
+      - email
+      - id
+      - name
+    ProcessingJob:
+      type: object
+      properties:
+        stage:
+          $ref: '#/components/schemas/StageEnum'
+        label:
+          type: string
+        status:
+          $ref: '#/components/schemas/ProcessingJobStatusEnum'
+        error:
+          type: string
+        started_at:
+          type: string
+          format: date-time
+          nullable: true
+        finished_at:
+          type: string
+          format: date-time
+          nullable: true
+      required:
+      - label
+      - stage
+    ProcessingJobStatusEnum:
+      enum:
+      - queued
+      - running
+      - succeeded
+      - failed
+      type: string
+      description: |-
+        * `queued` - Queued
+        * `running` - Running
+        * `succeeded` - Succeeded
+        * `failed` - Failed
     ReviewAction:
       type: object
       properties:
@@ -1512,6 +2014,47 @@ components:
       description: |-
         * `professor` - Professor
         * `ta` - TA
+    Signup:
+      type: object
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+          writeOnly: true
+        name:
+          type: string
+          maxLength: 200
+      required:
+      - email
+      - password
+    SourceFileStatusEnum:
+      enum:
+      - awaiting_upload
+      - uploaded
+      - processing
+      - done
+      - rejected
+      - failed
+      type: string
+      description: |-
+        * `awaiting_upload` - Waiting for upload
+        * `uploaded` - Uploaded
+        * `processing` - Processing
+        * `done` - Done
+        * `rejected` - Rejected
+        * `failed` - Failed
+    StageEnum:
+      enum:
+      - convert
+      - extract
+      - process
+      type: string
+      description: |-
+        * `convert` - Convert to Markdown
+        * `extract` - Extract figures and equations
+        * `process` - AI processing
     StateEnum:
       enum:
       - processing

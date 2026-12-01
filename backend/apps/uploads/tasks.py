@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import tempfile
 import uuid
+from contextlib import contextmanager
 from pathlib import Path
 
 import numpy as np
@@ -19,6 +20,30 @@ from pptx.util import Pt
 from apps.storage.s3 import class_key, get_bytes, put_bytes
 
 from .models import ParsedDocument, ProcessingJob, SourceFile
+
+
+@contextmanager
+def _record_failure(processing_job, source_file):
+    """
+    Mark the job and the file as failed if the wrapped work raises, then re-raise.
+
+    Without this a broken or unsupported file left its job "running" forever, so the
+    upload screen never learned it had failed. Re-raising keeps Celery's chord from
+    starting the AI step.
+    """
+    try:
+        yield
+    except Exception as exc:
+        message = f"{type(exc).__name__}: {exc}"[:2000]
+        processing_job.status = ProcessingJob.Status.FAILED
+        processing_job.error = message
+        processing_job.finished_at = timezone.now()
+        processing_job.save(update_fields=["status", "error", "finished_at"])
+        source_file.status = SourceFile.Status.FAILED
+        source_file.error = message
+        source_file.save(update_fields=["status", "error"])
+        raise
+
 
 
 @shared_task
@@ -40,34 +65,35 @@ def convert_source_file(source_file_id: str) -> None:
     processing_job.started_at = timezone.now()
     processing_job.save(update_fields=["status", "started_at"])
 
-    # Retrieving file from s3
+    with _record_failure(processing_job, source_file):
+        # Retrieving file from s3
 
-    file_bytes = get_bytes(source_file.s3_key) 
-    stream = io.BytesIO(file_bytes)
+        file_bytes = get_bytes(source_file.s3_key) 
+        stream = io.BytesIO(file_bytes)
 
-    # Converting file to markdown
+        # Converting file to markdown
 
-    md = MarkItDown()
-    result = md.convert_stream(
-        stream,
-        stream_info=StreamInfo(extension=source_file.extension)
-    )
-    markdown_content = result.markdown
-    markdown_bytes = markdown_content.encode()
+        md = MarkItDown()
+        result = md.convert_stream(
+            stream,
+            stream_info=StreamInfo(extension=source_file.extension)
+        )
+        markdown_content = result.markdown
+        markdown_bytes = markdown_content.encode()
 
-    # Saving markdown to s3
+        # Saving markdown to s3
 
-    file_uuid = uuid.uuid4()
-    stripped_name = os.path.splitext(source_file.original_name)[0]
+        file_uuid = uuid.uuid4()
+        stripped_name = os.path.splitext(source_file.original_name)[0]
 
-    markdown_s3_key = class_key(source_file.klass_id, "converted", file_uuid, f"{stripped_name}.md")
-    put_bytes(markdown_s3_key, markdown_bytes, content_type="text/markdown")
+        markdown_s3_key = class_key(source_file.klass_id, "converted", file_uuid, f"{stripped_name}.md")
+        put_bytes(markdown_s3_key, markdown_bytes, content_type="text/markdown")
 
-    # Marking processing job as complete
+        # Marking processing job as complete
 
-    processing_job.status = ProcessingJob.Status.SUCCEEDED
-    processing_job.finished_at = timezone.now()
-    processing_job.save(update_fields=["finished_at", "status"])
+        processing_job.status = ProcessingJob.Status.SUCCEEDED
+        processing_job.finished_at = timezone.now()
+        processing_job.save(update_fields=["finished_at", "status"])
 
     # Updating parsed document
     ParsedDocument.objects.filter(source_file=source_file).update(
@@ -287,56 +313,57 @@ def extract_source_file(source_file_id: str) -> None:
     processing_job.started_at = timezone.now()
     processing_job.save(update_fields=["status", "started_at"])
 
-    # Retrieving file from s3
+    with _record_failure(processing_job, source_file):
+        # Retrieving file from s3
 
-    file_bytes = get_bytes(source_file.s3_key) 
-    stream = io.BytesIO(file_bytes)
+        file_bytes = get_bytes(source_file.s3_key) 
+        stream = io.BytesIO(file_bytes)
 
-    # Extracting figures and equations
+        # Extracting figures and equations
 
-    assets = []
+        assets = []
 
-    if source_file.extension.lower() in [".png", ".jpg", ".jpeg", ".gif", ".webp"]:
+        if source_file.extension.lower() in [".png", ".jpg", ".jpeg", ".gif", ".webp"]:
 
-        pix = pymupdf.Pixmap(stream)
+            pix = pymupdf.Pixmap(stream)
 
-        width_pt = pix.width / pix.xres * 72
-        height_pt = pix.height / pix.yres * 72
+            width_pt = pix.width / pix.xres * 72
+            height_pt = pix.height / pix.yres * 72
 
-        assets = [{
-            "key": source_file.s3_key,
-            "kind": "image",
-            "page": 1,
-            "box": [0.0, 0.0, width_pt, height_pt]
-        }]
+            assets = [{
+                "key": source_file.s3_key,
+                "kind": "image",
+                "page": 1,
+                "box": [0.0, 0.0, width_pt, height_pt]
+            }]
 
-    elif source_file.extension.lower() == ".pptx":
-        assets = parse_pptx(stream=stream, source_file=source_file)
+        elif source_file.extension.lower() == ".pptx":
+            assets = parse_pptx(stream=stream, source_file=source_file)
 
-    elif source_file.extension.lower() == ".pdf":
-        assets = parse_pdf(stream=stream, source_file=source_file)
+        elif source_file.extension.lower() == ".pdf":
+            assets = parse_pdf(stream=stream, source_file=source_file)
 
-    elif source_file.extension.lower() == ".docx":
-        soffice = shutil.which("soffice") or shutil.which("libreoffice")
-        if soffice is None:
-            raise RuntimeError("LibreOffice not found")
+        elif source_file.extension.lower() == ".docx":
+            soffice = shutil.which("soffice") or shutil.which("libreoffice")
+            if soffice is None:
+                raise RuntimeError("LibreOffice not found")
         
-        with tempfile.TemporaryDirectory() as temp_dir:
-            src = Path(temp_dir, "input.docx")
-            src.write_bytes(file_bytes)
+            with tempfile.TemporaryDirectory() as temp_dir:
+                src = Path(temp_dir, "input.docx")
+                src.write_bytes(file_bytes)
                 
-            subprocess.run(
-                [soffice, "--headless", "--convert-to", "pdf",
-                "--outdir", temp_dir, str(src)], timeout=120,
-            )
+                subprocess.run(
+                    [soffice, "--headless", "--convert-to", "pdf",
+                    "--outdir", temp_dir, str(src)], timeout=120,
+                )
 
-            stream = Path(temp_dir, "input.pdf").read_bytes()
+                stream = Path(temp_dir, "input.pdf").read_bytes()
 
-        assets = parse_pdf(stream=stream, source_file=source_file)
+            assets = parse_pdf(stream=stream, source_file=source_file)
     
-    processing_job.status = ProcessingJob.Status.SUCCEEDED
-    processing_job.finished_at = timezone.now()
-    processing_job.save(update_fields=["finished_at", "status"])
+        processing_job.status = ProcessingJob.Status.SUCCEEDED
+        processing_job.finished_at = timezone.now()
+        processing_job.save(update_fields=["finished_at", "status"])
 
     # Updating parsed document
 

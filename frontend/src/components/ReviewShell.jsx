@@ -1,4 +1,5 @@
 import { Link, useNavigate } from "react-router-dom";
+import { displayName, useSession } from "../lib/session.jsx";
 
 function LogoMark() {
   return (
@@ -8,6 +9,7 @@ function LogoMark() {
 
 export default function ReviewShell({ children }) {
   const navigate = useNavigate();
+  const { user } = useSession();
 
   return (
     <div className="flex h-full flex-col bg-white">
@@ -31,8 +33,8 @@ export default function ReviewShell({ children }) {
         <div className="ml-auto flex items-center gap-3">
           <Link to="/profile" className="flex items-center gap-3 rounded-lg px-1 py-1 hover:bg-gray-50 transition-colors" aria-label="Open profile and courses">
             <div className="text-right">
-              <div className="text-sm font-semibold text-gray-900 leading-tight">Instructor Name</div>
-              <div className="text-xs text-gray-500">University</div>
+              <div className="text-sm font-semibold text-gray-900 leading-tight">{displayName(user)}</div>
+              <div className="text-xs text-gray-500">{user?.name ? user.email : "Purdue University"}</div>
             </div>
             <div className="flex h-9 w-9 items-center justify-center rounded-full border-2 border-gray-300 bg-gray-100 text-gray-600">
               <svg width="18" height="18" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>

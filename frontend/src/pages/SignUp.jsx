@@ -1,10 +1,12 @@
 import { useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
 import AuthLayout from "../components/AuthLayout.jsx";
+import { apiPost } from "../lib/api.js";
+import { useSession } from "../lib/session.jsx";
 
 /**
- * Sign Up page.
- * UI only: holds local form state and prevents the default submit.
- * No backend calls are made here (the backend has no signup endpoint yet).
+ * Sign Up page. Creates the account (POST /api/v1/auth/signup), which also logs
+ * the user in, then goes to the documents page.
  */
 export default function SignUp() {
   const [email, setEmail] = useState("");
@@ -13,17 +15,62 @@ export default function SignUp() {
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [rememberMe, setRememberMe] = useState(false);
+  const [name, setName] = useState("");
+  const [error, setError] = useState("");
+  const [fieldErrors, setFieldErrors] = useState({});
+  const [loading, setLoading] = useState(false);
+  const navigate = useNavigate();
+  const { refresh } = useSession();
 
-  function handleSubmit(event) {
+  async function handleSubmit(event) {
     event.preventDefault();
-    // Intentionally left without a backend connection.
+    setError("");
+    setFieldErrors({});
+    if (password !== confirmPassword) {
+      setFieldErrors({ confirmPassword: ["The passwords don't match."] });
+      return;
+    }
+    setLoading(true);
+    try {
+      await apiPost("/auth/signup", { email, password, name });
+      await refresh();
+      navigate("/documents", { replace: true });
+    } catch (err) {
+      if (err.fields) setFieldErrors(err.fields);
+      else setError(err.message);
+    } finally {
+      setLoading(false);
+    }
   }
+
+  const fieldError = (key) =>
+    fieldErrors[key] ? (
+      <p id={`${key}-error`} className="text-sm text-red-600">{fieldErrors[key].join(" ")}</p>
+    ) : null;
 
   return (
     <AuthLayout>
       <h1 className="text-3xl font-semibold text-gray-900">Sign Up</h1>
 
-      <form className="mt-8 flex flex-col gap-5" onSubmit={handleSubmit}>
+      <form className="mt-8 flex flex-col gap-5" onSubmit={handleSubmit} noValidate>
+        {error && (
+          <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>
+        )}
+        <div className="flex flex-col gap-1.5">
+          <label htmlFor="name" className="text-sm text-gray-600">
+            Name <span className="text-gray-400">· optional</span>
+          </label>
+          <input
+            id="name"
+            name="name"
+            type="text"
+            autoComplete="name"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            className="w-full rounded-lg border border-gray-300 px-3 py-2.5 text-gray-900 outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-200"
+          />
+        </div>
+
         <div className="flex flex-col gap-1.5">
           <label htmlFor="email" className="text-sm text-gray-600">
             Email
@@ -35,8 +82,12 @@ export default function SignUp() {
             autoComplete="email"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
+            required
+            aria-invalid={!!fieldErrors.email}
+            aria-describedby={fieldErrors.email ? "email-error" : undefined}
             className="w-full rounded-lg border border-gray-300 px-3 py-2.5 text-gray-900 outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-200"
           />
+          {fieldError("email")}
         </div>
 
         <div className="flex flex-col gap-1.5">
@@ -51,6 +102,9 @@ export default function SignUp() {
               autoComplete="new-password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
+              required
+              aria-invalid={!!fieldErrors.password}
+              aria-describedby={fieldErrors.password ? "password-error" : undefined}
               className="w-full rounded-lg border border-gray-300 px-3 py-2.5 pr-16 text-gray-900 outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-200"
             />
             <button
@@ -63,6 +117,7 @@ export default function SignUp() {
               {showPassword ? "Hide" : "Show"}
             </button>
           </div>
+          {fieldError("password")}
         </div>
 
         <div className="flex flex-col gap-1.5">
@@ -77,6 +132,9 @@ export default function SignUp() {
               autoComplete="new-password"
               value={confirmPassword}
               onChange={(e) => setConfirmPassword(e.target.value)}
+              required
+              aria-invalid={!!fieldErrors.confirmPassword}
+              aria-describedby={fieldErrors.confirmPassword ? "confirmPassword-error" : undefined}
               className="w-full rounded-lg border border-gray-300 px-3 py-2.5 pr-16 text-gray-900 outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-200"
             />
             <button
@@ -89,6 +147,7 @@ export default function SignUp() {
               {showConfirmPassword ? "Hide" : "Show"}
             </button>
           </div>
+          {fieldError("confirmPassword")}
         </div>
 
         <label className="flex items-center gap-2 text-sm text-gray-600">
@@ -103,11 +162,16 @@ export default function SignUp() {
 
         <button
           type="submit"
-          className="mt-1 flex w-full items-center justify-center gap-2 rounded-lg bg-blue-700 px-4 py-2.5 font-semibold text-white transition hover:bg-blue-800 focus:outline-none focus:ring-2 focus:ring-blue-300"
+          disabled={loading}
+          className="mt-1 flex w-full disabled:opacity-60 items-center justify-center gap-2 rounded-lg bg-blue-700 px-4 py-2.5 font-semibold text-white transition hover:bg-blue-800 focus:outline-none focus:ring-2 focus:ring-blue-300"
         >
-          Create Account <span aria-hidden="true">&rarr;</span>
+          {loading ? "Creating account…" : <>Create Account <span aria-hidden="true">&rarr;</span></>}
         </button>
       </form>
+      <p className="mt-6 text-center text-sm text-gray-600">
+        Already have an account?{" "}
+        <Link to="/login" className="font-semibold text-blue-700 hover:underline">Log in</Link>
+      </p>
     </AuthLayout>
   );
 }

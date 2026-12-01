@@ -1,15 +1,18 @@
 import { useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import AuthLayout from "../components/AuthLayout.jsx";
 import { login } from "../lib/auth.js";
+import { useSession } from "../lib/session.jsx";
 
 /**
  * Login page — "Welcome Back".
  * Submits credentials to the backend (POST /api/v1/auth/login) and, on
- * success, redirects to the dashboard.
+ * success, goes back to the page that sent the user here (?next=) or /documents.
  */
 export default function Login() {
   const navigate = useNavigate();
+  const [params] = useSearchParams();
+  const { refresh } = useSession();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -23,7 +26,10 @@ export default function Login() {
     setLoading(true);
     try {
       await login(email, password);
-      navigate("/dashboard");
+      await refresh();
+      const next = params.get("next");
+      // Only follow same-site paths, never an absolute URL from the query string.
+      navigate(next && next.startsWith("/") && !next.startsWith("//") ? next : "/documents", { replace: true });
     } catch (err) {
       setError(err.message);
     } finally {
