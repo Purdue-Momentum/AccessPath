@@ -8,6 +8,8 @@ gunicorn==23.0.0
 
 # Background jobs
 celery==5.4.0
+# kombu is pinned because kombu>=5.6 needs redis-py>=6.1, which breaks the worker with redis 5.2.1.
+kombu==5.4.2
 redis==5.2.1
 
 # Storage

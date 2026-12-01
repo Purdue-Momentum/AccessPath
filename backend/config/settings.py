@@ -126,6 +126,8 @@ SPECTACULAR_SETTINGS = {
 
 # Background jobs. Separate queues so a big PDF never blocks a quick regenerate.
 CELERY_BROKER_URL = env("REDIS_URL", default="redis://localhost:6379/0")
+# Uploads dispatch a chord (convert + extract, then the pipeline), which needs a result backend.
+CELERY_RESULT_BACKEND = env("CELERY_RESULT_BACKEND", default=CELERY_BROKER_URL)
 CELERY_TASK_ALWAYS_EAGER = env.bool("CELERY_TASK_ALWAYS_EAGER", default=False)
 CELERY_TASK_ROUTES = {
     "apps.uploads.tasks.*": {"queue": "convert"},
