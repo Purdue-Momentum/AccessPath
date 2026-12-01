@@ -1,356 +1,356 @@
-import { useState } from "react";
-import { useParams, useNavigate } from "react-router-dom";
-import Modal from "../components/Modal.jsx";
+import { useCallback, useEffect, useState } from "react";
+import { Link, useParams } from "react-router-dom";
+import { apiGet, apiPatch, apiPost, originalUrl } from "../lib/api.js";
+import { COURSE_LABEL, NODE_KIND, NODE_STATE, fileTypeLabel, formatDateTime, formatTime } from "../lib/format.js";
+import { displayName, useSession } from "../lib/session.jsx";
 
 function CheckIcon() {
   return (
-    <svg width="14" height="14" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
+    <svg width="14" height="14" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5} aria-hidden="true">
       <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
     </svg>
   );
 }
-function RefreshIcon() {
+
+// What each role may do in each state. Mirrors backend review/state_machine.py TRANSITIONS.
+const ACTIONS = {
+  ta_review: { approve: ["ta", "professor"], edit: ["ta", "professor"], flag: ["ta", "professor"], regenerate: ["ta", "professor"] },
+  flagged: { unflag: ["ta", "professor"] },
+  prof_review: { approve: ["professor"], edit: ["professor"], send_back: ["professor"] },
+};
+const AI_WORKING = new Set(["processing", "revising"]);
+
+function NodeCard({ node, role, onChanged }) {
+  const allowed = Object.entries(ACTIONS[node.state] || {}).filter(([, roles]) => roles.includes(role)).map(([a]) => a);
+  const can = (a) => allowed.includes(a);
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(node.current_version?.content || "");
+  const [comment, setComment] = useState("");
+  const [busy, setBusy] = useState(null);
+  const [error, setError] = useState(null);
+  const st = NODE_STATE[node.state] || { label: node.state, cls: "bg-gray-100 text-gray-700" };
+  const v = node.current_version;
+  const label = `${NODE_KIND[node.kind] || node.kind} ${node.order + 1}`;
+  const longDescription = v?.extra?.long_description;
+
+  const run = async (action, body = {}) => {
+    setBusy(action);
+    setError(null);
+    try {
+      const path = action === "save" ? `/nodes/${node.id}/versions` : `/nodes/${node.id}/${action.replace("_", "-")}`;
+      await apiPost(path, body);
+      setComment("");
+      setEditing(false);
+      await onChanged();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const needsComment = (a) => (a === "send_back" || a === "flag") && !comment.trim();
+
   return (
-    <svg width="14" height="14" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-      <path strokeLinecap="round" strokeLinejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-    </svg>
-  );
-}
-function ChevronLeft() {
-  return (
-    <svg width="14" height="14" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-      <path strokeLinecap="round" strokeLinejoin="round" d="M15 19l-7-7 7-7" />
-    </svg>
-  );
-}
-function ChevronRight() {
-  return (
-    <svg width="14" height="14" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-      <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
-    </svg>
+    <section aria-label={label} className={`rounded-xl border bg-white p-5 ${node.state === "flagged" ? "border-red-200" : "border-gray-200"}`}>
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <h3 className="text-sm font-semibold text-gray-900">{label}</h3>
+          <p className="text-xs text-gray-500 mt-0.5">
+            {v ? `v${v.number} · ${v.author_type === "ai" ? "AI draft" : "Human edit"} · ${formatDateTime(v.created_at)}` : "No content yet"}
+            {node.confidence != null ? ` · AI confidence ${Math.round(node.confidence * 100)}%` : ""}
+            {node.source_ref?.page ? ` · Page ${node.source_ref.page}` : ""}
+          </p>
+        </div>
+        <span className={`rounded-full px-2.5 py-0.5 text-xs font-medium whitespace-nowrap ${st.cls}`}>
+          {AI_WORKING.has(node.state) ? "⟳ " : ""}{st.label}
+        </span>
+      </div>
+
+      {node.flag_reason && node.state === "flagged" && (
+        <p className="mt-3 rounded-lg bg-red-50 px-3 py-2 text-xs text-red-800"><strong>Flag:</strong> {node.flag_reason}</p>
+      )}
+
+      {editing ? (
+        <div className="mt-3">
+          <label htmlFor={`edit-${node.id}`} className="sr-only">Edit {label}</label>
+          <textarea id={`edit-${node.id}`} value={draft} onChange={(e) => setDraft(e.target.value)} rows={Math.min(12, Math.max(3, draft.split("\n").length + 1))}
+            className="w-full rounded-lg border border-blue-300 px-3 py-2 text-sm text-gray-900 focus:border-blue-500 focus:outline-none font-mono" />
+          <div className="mt-2 flex gap-2">
+            <button onClick={() => run("save", { content: draft, note: comment.trim() })} disabled={busy || !draft.trim() || draft === v?.content}
+              className="rounded-lg bg-blue-900 px-4 py-1.5 text-sm font-semibold text-white disabled:opacity-50">
+              {busy === "save" ? "Saving…" : `Save as v${(v?.number || 0) + 1}`}
+            </button>
+            <button onClick={() => { setEditing(false); setDraft(v?.content || ""); }} className="rounded-lg border border-gray-300 px-4 py-1.5 text-sm text-gray-700">Cancel</button>
+          </div>
+        </div>
+      ) : (
+        <div className="mt-3 rounded-lg bg-gray-50 px-3 py-2 text-sm text-gray-900 whitespace-pre-wrap">
+          {v?.content || <span className="text-gray-400">The AI is still drafting this piece.</span>}
+          {longDescription && <p className="mt-2 text-xs text-gray-600"><strong>Long description:</strong> {longDescription}</p>}
+        </div>
+      )}
+
+      {allowed.length > 0 && (
+        <div className="mt-3">
+          {(can("flag") || can("send_back") || can("regenerate") || editing) && (
+            <>
+              <label htmlFor={`comment-${node.id}`} className="sr-only">Comment for {label}</label>
+              <input id={`comment-${node.id}`} value={comment} onChange={(e) => setComment(e.target.value)}
+                placeholder={editing ? "Optional note about this edit…" : "Comment (required to flag or send back; tells the AI what to fix)…"}
+                className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-800 focus:border-blue-400 focus:outline-none" />
+            </>
+          )}
+          {!editing && (
+            <div className="mt-2 flex flex-wrap gap-2">
+              {can("approve") && (
+                <button onClick={() => run("approve", { comment: comment.trim() })} disabled={!!busy}
+                  className="flex items-center gap-1 rounded-lg bg-blue-900 px-3 py-1.5 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-50">
+                  <CheckIcon /> {busy === "approve" ? "Approving…" : role === "professor" && node.state === "prof_review" ? "Final approve" : "Approve"}
+                </button>
+              )}
+              {can("edit") && (
+                <button onClick={() => { setDraft(v?.content || ""); setEditing(true); }} disabled={!!busy}
+                  className="rounded-lg border border-gray-300 px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50">Edit</button>
+              )}
+              {can("flag") && (
+                <button onClick={() => run("flag", { comment: comment.trim() })} disabled={!!busy || needsComment("flag")}
+                  title={needsComment("flag") ? "Add a comment first" : undefined}
+                  className="rounded-lg border border-red-300 px-3 py-1.5 text-sm text-red-700 hover:bg-red-50 disabled:opacity-50">Flag error</button>
+              )}
+              {can("unflag") && (
+                <button onClick={() => run("unflag", { comment: comment.trim() })} disabled={!!busy}
+                  className="rounded-lg border border-gray-300 px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50">Resolve flag</button>
+              )}
+              {can("regenerate") && (
+                <button onClick={() => run("regenerate", { comment: comment.trim() })} disabled={!!busy}
+                  className="rounded-lg border border-gray-300 px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50">
+                  {busy === "regenerate" ? "Asking AI…" : "Regenerate with AI"}
+                </button>
+              )}
+              {can("send_back") && (
+                <button onClick={() => run("send_back", { comment: comment.trim() })} disabled={!!busy || needsComment("send_back")}
+                  title={needsComment("send_back") ? "Add a comment first" : undefined}
+                  className="rounded-lg border border-orange-300 px-3 py-1.5 text-sm text-orange-700 hover:bg-orange-50 disabled:opacity-50">Send back to AI</button>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+      {error && <p role="alert" className="mt-2 text-sm text-red-600">{error}</p>}
+    </section>
   );
 }
 
-const selectedPassage =
-  "Six molecules of carbon dioxide and six molecules of water, with light energy, produce one molecule of glucose and six molecules of oxygen.";
+function LectureContext({ classId, lecture, onSaved }) {
+  const [text, setText] = useState(lecture.ta_context || "");
+  const [state, setState] = useState(null);
+  const save = async () => {
+    setState("saving");
+    try {
+      await apiPatch(`/classes/${classId}/lectures/${lecture.id}`, { ta_context: text });
+      setState("saved");
+      onSaved?.();
+    } catch (err) {
+      setState(err.message);
+    }
+  };
+  return (
+    <div className="rounded-xl border border-gray-200 bg-white p-5">
+      <label htmlFor="ta-context" className="text-sm font-semibold text-gray-900">Context for the AI</label>
+      <p className="text-xs text-gray-500 mt-0.5 mb-2">Notes about {lecture.title} (terms, symbols, what figures show). Used when the AI regenerates pieces.</p>
+      <textarea id="ta-context" value={text} onChange={(e) => { setText(e.target.value); setState(null); }} rows={4}
+        className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-800 focus:border-blue-400 focus:outline-none resize-y" />
+      <div className="mt-2 flex items-center gap-3">
+        <button onClick={save} disabled={state === "saving" || text === (lecture.ta_context || "")}
+          className="rounded-lg border border-gray-300 px-4 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50">Save context</button>
+        {state === "saved" && <span className="text-xs text-green-700" role="status">Saved</span>}
+        {state && !["saving", "saved"].includes(state) && <span className="text-xs text-red-600" role="alert">{state}</span>}
+      </div>
+    </div>
+  );
+}
 
 export default function ReviewEditor() {
   const { id } = useParams();
-  const navigate = useNavigate();
-  const [approvalNote, setApprovalNote] = useState("");
-  const [flagComment, setFlagComment] = useState("");
-  const [approved, setApproved] = useState(false);
-  const [flagModalOpen, setFlagModalOpen] = useState(false);
-  const [newFlagComment, setNewFlagComment] = useState("");
+  const { classes, roleIn } = useSession();
+  const [doc, setDoc] = useState(null);
+  const [nodes, setNodes] = useState(null);
+  const [lecture, setLecture] = useState(null);
+  const [events, setEvents] = useState([]);
+  const [error, setError] = useState(null);
   const [activityOpen, setActivityOpen] = useState(false);
-  const [activityTab, setActivityTab] = useState("audit");
-  const [regenComment, setRegenComment] = useState("");
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [bulkError, setBulkError] = useState(null);
 
-  const docId = id || "week4-photosynthesis";
+  const load = useCallback(async () => {
+    try {
+      const d = await apiGet(`/documents/${id}`);
+      const [n, a, l] = await Promise.all([
+        apiGet(`/classes/${d.class_id}/nodes?source_file=${id}`),
+        apiGet(`/documents/${id}/audit`),
+        apiGet(`/classes/${d.class_id}/lectures/${d.lecture.id}`),
+      ]);
+      setDoc(d);
+      setNodes(n);
+      setEvents(a);
+      setLecture(l);
+      setError(null);
+      return n;
+    } catch (err) {
+      setError(err.status === 404 ? "This document doesn't exist or isn't in your courses." : err.message);
+      return null;
+    }
+  }, [id]);
 
-  const handleApprove = () => {
-    setApproved(true);
-    setTimeout(() => navigate(`/approved/${docId}`), 700);
+  // Load, and keep polling while the AI is working on any piece.
+  useEffect(() => {
+    let cancelled = false;
+    let timer;
+    const tick = async () => {
+      const n = await load();
+      if (!cancelled && n?.some((x) => AI_WORKING.has(x.state))) timer = setTimeout(tick, 3000);
+    };
+    tick();
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [load]);
+
+  const refreshAndPoll = useCallback(async () => {
+    const n = await load();
+    if (n?.some((x) => AI_WORKING.has(x.state))) {
+      const again = async () => {
+        const m = await load();
+        if (m?.some((x) => AI_WORKING.has(x.state))) setTimeout(again, 3000);
+      };
+      setTimeout(again, 3000);
+    }
+  }, [load]);
+
+  if (error) return <div className="p-8" role="alert"><p className="text-sm text-red-700">{error}</p><Link to="/documents" className="text-sm text-blue-700 hover:underline">← Back to documents</Link></div>;
+  if (!doc || !nodes) return <div className="p-8 text-sm text-gray-500" role="status">Loading review…</div>;
+
+  const role = roleIn(doc.class_id);
+  const course = classes.find((c) => c.id === doc.class_id);
+  const count = (s) => nodes.filter((n) => n.state === s).length;
+  const waitingForProf = nodes.filter((n) => n.state === "prof_review");
+  const done = nodes.filter((n) => n.state === "approved" || n.state === "exported").length;
+  const allApproved = nodes.length > 0 && done === nodes.length;
+  const isPdf = fileTypeLabel(doc.filename) === "PDF";
+
+  const bulkApprove = async () => {
+    setBulkBusy(true);
+    setBulkError(null);
+    try {
+      await apiPost(`/classes/${doc.class_id}/nodes/bulk-approve`, { node_ids: waitingForProf.map((n) => n.id) });
+      await load();
+    } catch (err) {
+      setBulkError(err.message);
+    } finally {
+      setBulkBusy(false);
+    }
   };
 
   return (
     <div className="flex-1 overflow-y-auto bg-gray-50">
-      <div className="mx-auto max-w-6xl px-6 py-6">
+      <div className="mx-auto max-w-7xl px-6 py-6">
         {/* Header */}
-        <div className="text-xs text-blue-700 font-medium mb-1">BIOL 11000 · Fundamentals of Biology</div>
+        <div className="text-xs text-blue-700 font-medium mb-1">{COURSE_LABEL(course)}</div>
         <div className="flex items-start justify-between">
           <div>
             <h1 className="text-3xl font-bold text-gray-900">Review before publish</h1>
-            <p className="text-xs text-gray-500 mt-1">
-              Week 4 — Photosynthesis · BIOL 11000 · Draft v2 · Oct 17, 2026, 09:42 EDT
-            </p>
-            <p className="text-xs text-gray-500">Professor / instructor access only · Edited by TA Name</p>
+            <p className="text-xs text-gray-500 mt-1">{doc.filename} · {doc.lecture.title} · You are a {role === "ta" ? "TA" : "professor"} in this course</p>
+            <p className="text-xs text-gray-500">TAs approve each piece first; then a professor gives final approval.</p>
           </div>
           <div className="flex flex-col items-end gap-1">
-            <span className="rounded-full bg-blue-100 px-3 py-1 text-xs font-semibold text-blue-800">
-              Awaiting final approval
+            <span className={`rounded-full px-3 py-1 text-xs font-semibold ${allApproved ? "bg-green-100 text-green-800" : "bg-blue-100 text-blue-800"}`}>
+              {allApproved ? "All pieces approved" : `${done} of ${nodes.length} approved`}
             </span>
-            <span className="text-xs text-gray-400">All changes saved · 09:38 EDT</span>
-            <button
-              onClick={() => setActivityOpen((v) => !v)}
-              className="mt-1 text-xs font-medium text-blue-700 hover:underline"
-            >
+            <span className="text-xs text-gray-400">
+              {count("ta_review")} waiting for TA · {count("prof_review")} for professor · {count("flagged")} flagged
+            </span>
+            <button onClick={() => setActivityOpen((o) => !o)} className="mt-1 text-xs font-medium text-blue-700 hover:underline">
               {activityOpen ? "Hide activity" : "View activity"}
             </button>
           </div>
         </div>
 
-        {/* Instructor approval bar */}
-        <div className="mt-5 rounded-xl border border-gray-200 bg-white p-5">
-          <div className="flex items-start justify-between gap-4">
-            <div>
-              <h2 className="text-sm font-semibold text-gray-900">Instructor approval</h2>
-              <p className="text-xs text-gray-500 mt-0.5">
-                Only professors and instructors can approve and publish. Review the complete draft and resolve any flags first.
-              </p>
-            </div>
-            <button
-              onClick={handleApprove}
-              className={`flex items-center gap-1.5 rounded-lg px-4 py-2.5 text-sm font-semibold text-white transition-colors whitespace-nowrap ${
-                approved ? "bg-green-600" : "bg-blue-900 hover:bg-blue-800"
-              }`}
-            >
-              <CheckIcon /> {approved ? "Published!" : "Approve & Publish"}
-            </button>
-          </div>
-          <div className="flex items-center gap-3 mt-4">
-            <label className="text-xs font-medium text-gray-700 whitespace-nowrap">Approval note</label>
-            <input
-              value={approvalNote}
-              onChange={(e) => setApprovalNote(e.target.value)}
-              placeholder="Add an optional approval note..."
-              className="flex-1 rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-800 focus:border-blue-400 focus:outline-none"
-            />
-          </div>
-        </div>
-
-        {/* Two panes: original vs accessible draft */}
-        <div className="mt-5 grid grid-cols-2 gap-5">
-          {/* Original file */}
-          <div className="rounded-xl border border-gray-200 bg-white p-5">
-            <h2 className="text-sm font-semibold text-gray-900">Original file</h2>
-            <p className="text-xs text-gray-500 mt-0.5 mb-4">Week_04_Photosynthesis.pdf · Pages 5–6 of 12</p>
-
-            <h3 className="font-bold text-gray-900 mb-2">Photosynthesis: converting light to energy</h3>
-            <p className="text-sm text-gray-700 mb-4">
-              Light energy drives the conversion of carbon dioxide and water into glucose and oxygen.
-            </p>
-
-            <div className="rounded-lg border border-gray-200 bg-gray-50 p-4 mb-2">
-              <div className="text-xs text-blue-700 font-medium mb-2">Equation 1 · Page 5</div>
-              <div className="text-base font-mono font-semibold leading-relaxed text-gray-900">
-                6CO₂ + 6H₂O + light →<br />C₆H₁₂O₆ + 6O₂
-              </div>
-            </div>
-            <p className="text-xs text-gray-500 mb-4">Equation 1. Overall reaction of photosynthesis.</p>
-
-            <div className="text-xs text-blue-700 font-medium mb-1">Figure 2 · Page 6</div>
-            <div className="rounded-lg border border-gray-200 bg-gray-50 p-4 mb-2">
-              <svg width="100%" height="120" viewBox="0 0 220 120">
-                <text x="6" y="55" fontSize="8" fill="#6b7280" transform="rotate(-90, 12, 60)">Rate of photosynthesis</text>
-                <line x1="30" y1="100" x2="30" y2="10" stroke="#9ca3af" strokeWidth="1" />
-                <line x1="30" y1="100" x2="210" y2="100" stroke="#9ca3af" strokeWidth="1" />
-                <path d="M 30 95 Q 100 20 150 18 L 205 18" fill="none" stroke="#1d4ed8" strokeWidth="2" />
-                <text x="120" y="115" fontSize="8" fill="#6b7280" textAnchor="middle">Light intensity →</text>
-              </svg>
-            </div>
-            <p className="text-xs text-gray-500 mb-4">Figure 2. Rate of photosynthesis at increasing light intensity.</p>
-
-            <div className="flex items-center justify-between text-xs text-blue-700 border-t border-gray-100 pt-3">
-              <button className="flex items-center gap-1 hover:underline"><ChevronLeft /> Previous page</button>
-              <span className="text-gray-500">Page 5–6</span>
-              <button className="flex items-center gap-1 hover:underline">Next <ChevronRight /></button>
-            </div>
-          </div>
-
-          {/* Accessible draft */}
-          <div className="rounded-xl border border-gray-200 bg-white p-5">
-            <div className="flex items-start justify-between">
-              <h2 className="text-sm font-semibold text-gray-900">Accessible draft · v2</h2>
-              <span className="text-xs text-gray-400">Select text to report an error</span>
-            </div>
-            <p className="text-xs text-gray-500 mt-0.5 mb-4">ACCESSIBLE-Week_04_Photosynthesis.html</p>
-
-            <h3 className="font-bold text-gray-900 mb-3">Photosynthesis: converting light to energy</h3>
-
-            <div className="text-xs text-blue-700 font-medium mb-1">Equation 1 · Spoken description</div>
-            <p className="rounded-lg border border-blue-300 bg-blue-50 px-3 py-2 text-sm text-blue-900 mb-4">
-              {selectedPassage}
-            </p>
-
-            <div className="text-xs text-blue-700 font-medium mb-1">Figure 2 · Alternative text</div>
-            <p className="text-sm text-gray-700">
-              Line graph of photosynthesis rate against light intensity. The rate increases as light
-              intensity rises, then levels off at high intensity as another factor becomes limiting.
-            </p>
-            <p className="text-xs text-gray-400 mt-3 mb-4">Edited by TA Name · 09:38 EDT</p>
-
-            <p className="text-xs text-gray-500 border-t border-gray-100 pt-3 mb-3">
-              Compare with the original. Select text, then add a flag and comment below.
-            </p>
-            <button className="rounded-lg border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 transition-colors">
-              Edit mode
-            </button>
-          </div>
-        </div>
-
-        {/* Flag errors */}
-        <div className="mt-5 rounded-xl border border-gray-200 bg-white p-5">
-          <div className="flex items-start justify-between">
-            <h2 className="text-sm font-semibold text-gray-900">Flag errors</h2>
-            <div className="flex items-center gap-4 text-xs text-gray-500">
-              <span><span className="font-semibold text-gray-700">1</span> Highlight text</span>
-              <span><span className="font-semibold text-gray-700">2</span> Add a comment</span>
-              <span><span className="font-semibold text-gray-700">3</span> Flag error</span>
-            </div>
-          </div>
-
-          <div className="text-xs text-blue-700 font-medium mt-3 mb-1">Selected text · Equation 1 · Page 5</div>
-          <div className="grid grid-cols-2 gap-4 items-start">
-            <p className="text-sm text-gray-600 italic">“{selectedPassage}”</p>
-            <div>
-              <input
-                value={flagComment}
-                onChange={(e) => setFlagComment(e.target.value)}
-                placeholder="Describe the error and expected correction..."
-                className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-800 focus:border-blue-400 focus:outline-none"
-              />
-              <div className="flex items-center justify-between mt-2">
-                <span className="text-xs text-gray-400">A comment is required to submit a flag.</span>
-                <button
-                  onClick={() => setFlagModalOpen(true)}
-                  disabled={!flagComment.trim()}
-                  className="rounded-lg bg-blue-900 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800 transition-colors disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  Flag error &amp; add comment
-                </button>
-              </div>
-            </div>
-          </div>
-          <p className="text-xs text-gray-400 mt-3">
-            Flags stay attached to the selected passage so the editor can find and resolve them before publication.
-          </p>
-        </div>
-
-        {/* Regenerate */}
-        <div className="mt-5 mb-8 rounded-xl border border-gray-200 bg-white p-5 flex items-center justify-between gap-4">
+        {/* Approval bar */}
+        <div className="mt-5 rounded-xl border border-gray-200 bg-white p-5 flex items-center justify-between gap-4">
           <div>
-            <h2 className="text-sm font-semibold text-gray-900">Need a fresh draft?</h2>
+            <h2 className="text-sm font-semibold text-gray-900">{allApproved ? "Ready to publish" : "Instructor approval"}</h2>
             <p className="text-xs text-gray-500 mt-0.5">
-              Regenerate the entire document and restart review. This replaces the draft and clears edits, flags, comments, and approval. The original file is kept.
+              {allApproved
+                ? "Every piece is approved. Build the accessible HTML for this lecture."
+                : role === "professor"
+                  ? `${waitingForProf.length} piece${waitingForProf.length === 1 ? " is" : "s are"} waiting for your final approval.`
+                  : "Approve, edit or flag each piece. A professor gives final approval."}
             </p>
+            {bulkError && <p role="alert" className="mt-1 text-xs text-red-600">{bulkError}</p>}
           </div>
-          <button className="flex items-center gap-1.5 rounded-lg border border-gray-300 px-4 py-2.5 text-sm font-medium text-gray-700 hover:bg-gray-50 transition-colors whitespace-nowrap">
-            <RefreshIcon /> Regenerate &amp; restart draft
-          </button>
+          {allApproved ? (
+            <Link to={`/approved/${doc.id}`} className="flex items-center gap-1.5 rounded-lg bg-blue-900 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-800 whitespace-nowrap">
+              <CheckIcon /> Publish
+            </Link>
+          ) : role === "professor" && waitingForProf.length > 0 ? (
+            <button onClick={bulkApprove} disabled={bulkBusy} className="flex items-center gap-1.5 rounded-lg bg-blue-900 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-50 whitespace-nowrap">
+              <CheckIcon /> {bulkBusy ? "Approving…" : `Approve all ${waitingForProf.length}`}
+            </button>
+          ) : null}
+        </div>
+
+        {/* Original vs pieces */}
+        <div className="mt-5 grid grid-cols-5 gap-5 items-start">
+          <div className="col-span-2 flex flex-col gap-5 sticky top-4">
+            <div className="rounded-xl border border-gray-200 bg-white p-5">
+              <div className="flex items-center justify-between mb-3">
+                <h2 className="text-sm font-semibold text-gray-900">Original file</h2>
+                <a href={originalUrl(doc.id)} target="_blank" rel="noreferrer" className="text-xs text-blue-700 hover:underline">Open in new tab ↗</a>
+              </div>
+              {isPdf ? (
+                <iframe title={`Original: ${doc.filename}`} src={originalUrl(doc.id)} className="h-[32rem] w-full rounded-lg border border-gray-200" />
+              ) : (
+                <p className="text-sm text-gray-600">
+                  {doc.filename} can't be previewed here. <a href={originalUrl(doc.id, { download: true })} className="font-semibold text-blue-700 hover:underline">Download it</a> to compare.
+                </p>
+              )}
+            </div>
+            {lecture && <LectureContext classId={doc.class_id} lecture={lecture} />}
+          </div>
+
+          <div className="col-span-3 flex flex-col gap-4">
+            {nodes.length === 0 && (
+              <div className="rounded-xl border border-gray-200 bg-white p-6 text-sm text-gray-600">
+                {doc.pipeline_status === "processing"
+                  ? <>The AI is still drafting. <Link to={`/draft-progress/${doc.id}`} className="font-semibold text-blue-700 hover:underline">Track progress</Link></>
+                  : doc.pipeline_status === "failed" ? `Processing failed: ${doc.error}` : "The AI found nothing to review in this file."}
+              </div>
+            )}
+            {nodes.map((n) => <NodeCard key={`${n.id}-${n.current_version?.id}-${n.state}`} node={n} role={role} onChanged={refreshAndPoll} />)}
+          </div>
         </div>
       </div>
 
-      {/* Flag errors dialog */}
-      <Modal open={flagModalOpen} onClose={() => setFlagModalOpen(false)} maxWidth="max-w-md">
-        <h2 className="text-lg font-semibold text-gray-900 mb-4">Flag errors</h2>
-
-        <div className="rounded-xl bg-gray-50 p-4 mb-4">
-          <div className="text-sm font-semibold text-gray-900 mb-2">Flagged</div>
-          <div className="flex flex-col gap-2">
-            {["Equation 1", "Figure 1"].map((item) => (
-              <div key={item} className="flex items-center justify-between rounded-lg border border-gray-200 bg-white px-3 py-2">
-                <span className="text-sm font-medium text-blue-700">{item}</span>
-                <button className="text-xs font-medium text-blue-700 hover:underline">Open comment →</button>
-              </div>
-            ))}
-          </div>
-        </div>
-
-        <div className="rounded-xl bg-gray-50 p-4 mb-5">
-          <div className="text-sm font-semibold text-gray-900 mb-2">New flag</div>
-          <div className="flex items-center gap-2 mb-2">
-            <select className="flex-1 appearance-none rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-blue-700 focus:border-blue-400 focus:outline-none">
-              <option>Select item to flag</option>
-              <option>Equation 1</option>
-              <option>Figure 2</option>
-            </select>
-            <button className="rounded-lg bg-blue-900 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800 transition-colors">
-              Save flag
-            </button>
-          </div>
-          <textarea
-            value={newFlagComment}
-            onChange={(e) => setNewFlagComment(e.target.value)}
-            rows={3}
-            placeholder="This equation is wrong for this reason"
-            className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-700 focus:border-blue-400 focus:outline-none resize-none"
-          />
-        </div>
-
-        <div className="flex gap-3">
-          <button
-            onClick={() => setFlagModalOpen(false)}
-            className="rounded-lg bg-blue-900 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-800 transition-colors"
-          >
-            Send flagged errors
-          </button>
-          <button
-            onClick={() => setFlagModalOpen(false)}
-            className="rounded-lg border border-gray-300 px-5 py-2.5 text-sm font-medium text-gray-700 hover:bg-gray-50 transition-colors"
-          >
-            Go back to review
-          </button>
-        </div>
-      </Modal>
-
-      {/* Activity side panel: Audit Log / Changes tabs */}
+      {/* Activity side panel */}
       {activityOpen && (
         <div className="fixed inset-0 z-40 flex justify-end" role="presentation" onClick={() => setActivityOpen(false)}>
           <div className="absolute inset-0 bg-black/20" />
-          <aside
-            className="relative h-full w-80 overflow-y-auto border-l border-gray-200 bg-white p-6 shadow-xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            {/* Tabs */}
-            <div className="flex items-center gap-6 border-b border-gray-200 pb-2 mb-4">
-              <button
-                onClick={() => setActivityTab("audit")}
-                className={`text-sm font-semibold pb-1 ${activityTab === "audit" ? "text-gray-900 border-b-2 border-gray-900" : "text-gray-400"}`}
-              >
-                Audit Log
-              </button>
-              <button
-                onClick={() => setActivityTab("changes")}
-                className={`text-sm font-semibold pb-1 ${activityTab === "changes" ? "text-gray-900 border-b-2 border-gray-900" : "text-gray-400"}`}
-              >
-                Changes
-              </button>
+          <aside aria-label="Activity" className="relative h-full w-96 overflow-y-auto border-l border-gray-200 bg-white p-6 shadow-xl" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between mb-4">
+              <h3 className="text-base font-bold text-gray-900">Activity</h3>
+              <Link to={`/audit/${doc.id}`} className="text-xs text-blue-700 hover:underline">Full audit log →</Link>
             </div>
-
-            {activityTab === "audit" ? (
-              <div>
-                <h3 className="text-base font-bold text-gray-900 mb-1">Audit log</h3>
-                <p className="text-xs text-gray-500 mb-4">Recent generation, edits, and saves for this document.</p>
-                <ol className="relative border-l border-gray-200 ml-1.5 flex flex-col gap-5">
-                  {[
-                    { title: "Flagged for Errors", body: "Instructor disapproved document review, and flagged questions for error.", time: "1:20 AM", link: "read comments" },
-                    { title: "Generated draft v2", body: "AccessPath generated this version from the original PDF and applied readability improvements.", time: "10:42 AM" },
-                    { title: "Instructor edited", body: "Instructor Name clarified the overview and reviewed the generated headings.", time: "10:48 AM" },
-                    { title: "Accessibility scan", body: "Automated checks identified 3 potential issues for human review.", time: "10:50 AM" },
-                    { title: "Auto-saved", body: "Current edits were saved to the Generated draft v2 version.", time: "10:52 AM" },
-                  ].map((e) => (
-                    <li key={e.title} className="ml-4">
-                      <span className="absolute -left-1.5 h-3 w-3 rounded-full bg-blue-500 border-2 border-white" />
-                      <div className="text-sm font-semibold text-gray-900">{e.title}</div>
-                      <p className="text-xs text-gray-500 mt-0.5">{e.body}</p>
-                      <div className="flex items-center justify-between mt-1">
-                        <span className="text-xs text-gray-400">{e.time}</span>
-                        {e.link && <span className="text-xs text-gray-400">{e.link}</span>}
-                      </div>
-                    </li>
-                  ))}
-                </ol>
-              </div>
-            ) : (
-              <div>
-                <h3 className="text-base font-bold text-gray-900 mb-1">Changes</h3>
-                <p className="text-xs text-gray-500 mb-4">Pick what to regenerate, add a comment, try again.</p>
-                <div className="text-sm font-semibold text-gray-900 mb-1">Questions Selected</div>
-                <p className="text-center text-sm text-gray-600 mb-4">1, 2, 3, 4, 5, ….</p>
-                <div className="text-sm font-semibold text-gray-900 mb-1">Comments:</div>
-                <textarea
-                  value={regenComment}
-                  onChange={(e) => setRegenComment(e.target.value)}
-                  rows={4}
-                  placeholder="All changes are bad, redo."
-                  className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-700 mb-4 focus:border-blue-400 focus:outline-none resize-none"
-                />
-                <button className="rounded-lg bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-700 transition-colors">
-                  Regenerate
-                </button>
-              </div>
-            )}
+            <ol className="relative border-l border-gray-200 ml-1.5 flex flex-col gap-5">
+              {events.map((e, i) => (
+                <li key={i} className="ml-4">
+                  <span className="absolute -left-1.5 h-3 w-3 rounded-full bg-blue-500 border-2 border-white" />
+                  <div className="text-sm font-semibold text-gray-900">
+                    {e.actor_type === "ai" ? "AccessPath AI" : e.actor_type === "system" ? "AccessPath" : displayName(e.actor)}
+                  </div>
+                  <p className="text-xs text-gray-500 mt-0.5">{e.detail}</p>
+                  <span className="text-xs text-gray-400">{formatTime(e.at)}</span>
+                </li>
+              ))}
+            </ol>
           </aside>
         </div>
       )}

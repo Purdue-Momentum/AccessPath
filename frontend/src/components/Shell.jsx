@@ -1,5 +1,5 @@
 import { Link, useLocation, useNavigate } from "react-router-dom";
-import { courses } from "../data/demo.js";
+import { displayName, useSession } from "../lib/session.jsx";
 
 // ── icons (inline SVG kept small) ──────────────────────────────────────────
 function UploadIcon() {
@@ -69,6 +69,13 @@ function LogoMark() {
 export default function Shell({ children }) {
   const location = useLocation();
   const navigate = useNavigate();
+  const { user, classes, logout } = useSession();
+  const activeCourse = new URLSearchParams(location.search).get("course");
+
+  const handleLogout = async () => {
+    await logout();
+    navigate("/login", { replace: true });
+  };
 
   const isActive = (path) => location.pathname === path || location.pathname.startsWith(path + "/");
 
@@ -105,15 +112,15 @@ export default function Shell({ children }) {
 
         <div className="ml-auto flex items-center gap-3">
           <button
-            onClick={() => navigate("/login")}
+            onClick={handleLogout}
             className="flex items-center gap-1.5 rounded-lg border border-gray-300 px-3 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-50 transition-colors"
           >
             <LogoutIcon /> Log out
           </button>
           <Link to="/profile" className="flex items-center gap-3 rounded-lg px-1 py-1 hover:bg-gray-50 transition-colors" aria-label="Open profile and courses">
             <div className="text-right">
-              <div className="text-sm font-semibold text-gray-900 leading-tight">Instructor Name</div>
-              <div className="text-xs text-gray-500">University</div>
+              <div className="text-sm font-semibold text-gray-900 leading-tight">{displayName(user)}</div>
+              <div className="text-xs text-gray-500">{user?.name ? user.email : "Purdue University"}</div>
             </div>
             <div className="flex h-9 w-9 items-center justify-center rounded-full border-2 border-gray-300 bg-gray-100 text-gray-600">
               <UserIcon />
@@ -135,24 +142,31 @@ export default function Shell({ children }) {
               All courses <ChevronDown />
             </button>
             <div className="flex flex-col gap-1">
-              {courses.map((c) => (
-                <Link
-                  key={c.id}
-                  to={`/documents?course=${c.id}`}
-                  className={`rounded-lg px-2 py-2 transition-colors ${
-                    location.search.includes(c.id) || (!location.search && c.id === "biol11000" && location.pathname === "/documents")
-                      ? "bg-blue-50 border border-blue-200"
-                      : "hover:bg-gray-50"
-                  }`}
-                >
-                  <div className="text-sm font-semibold text-gray-900 leading-tight">{c.name}</div>
-                  <div className="text-xs text-gray-500">{c.code} · {c.documentCount} documents</div>
-                </Link>
-              ))}
+              {classes.length === 0 && (
+                <p className="px-2 text-xs text-gray-400">No courses yet. Create one in Profile &amp; courses.</p>
+              )}
+              {classes.map((c, i) => {
+                const active = location.pathname === "/documents" && (activeCourse ? activeCourse === c.id : i === 0);
+                return (
+                  <Link
+                    key={c.id}
+                    to={`/documents?course=${c.id}`}
+                    aria-current={active ? "page" : undefined}
+                    className={`rounded-lg px-2 py-2 transition-colors ${
+                      active ? "bg-blue-50 border border-blue-200" : "hover:bg-gray-50"
+                    }`}
+                  >
+                    <div className="text-sm font-semibold text-gray-900 leading-tight">{c.name}</div>
+                    <div className="text-xs text-gray-500">
+                      {[c.course_code, c.my_role === "ta" ? "TA" : "Professor"].filter(Boolean).join(" · ")}
+                    </div>
+                  </Link>
+                );
+              })}
             </div>
           </div>
 
-          <div className="mt-auto px-3 pt-3 text-xs text-gray-400">Fall 2026</div>
+          <div className="mt-auto px-3 pt-3 text-xs text-gray-400">{classes[0]?.term || ""}</div>
         </aside>
 
         {/* Main content */}

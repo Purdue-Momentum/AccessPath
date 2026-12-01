@@ -135,7 +135,11 @@ export default function Upload() {
             Uploaded {results.length} file{results.length === 1 ? "" : "s"}. Converting and generating the accessible draft now.
           </p>
           <ul className="mt-1 list-disc pl-5">
-            {results.map((r) => <li key={r.id}>{r.filename}</li>)}
+            {results.map((r) => (
+              <li key={r.id}>
+                {r.filename} · <Link to={`/draft-progress/${r.id}`} className="font-semibold underline">Track progress</Link>
+              </li>
+            ))}
           </ul>
         </div>
       )}

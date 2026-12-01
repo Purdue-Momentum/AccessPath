@@ -1,4 +1,8 @@
+import { useCallback, useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
+import { API_BASE, apiGet, apiPost, originalUrl } from "../lib/api.js";
+import { COURSE_LABEL, fileTypeLabel, formatDateTime, formatSize } from "../lib/format.js";
+import { displayName, useSession } from "../lib/session.jsx";
 
 function DownloadIcon() {
   return (
@@ -15,111 +19,165 @@ function FileIcon() {
   );
 }
 
+const ROLE = { professor: "Professor", ta: "Teaching assistant" };
+
 export default function ApprovedPublished() {
   const { id } = useParams();
+  const { classes, roleIn } = useSession();
+  const [doc, setDoc] = useState(null);
+  const [exports, setExports] = useState([]);
+  const [events, setEvents] = useState([]);
+  const [error, setError] = useState(null);
+  const [buildError, setBuildError] = useState(null);
+  const [building, setBuilding] = useState(false);
+
+  const load = useCallback(async () => {
+    const d = await apiGet(`/documents/${id}`);
+    const [ex, a] = await Promise.all([
+      apiGet(`/classes/${d.class_id}/lectures/${d.lecture.id}/exports`),
+      apiGet(`/documents/${id}/audit`),
+    ]);
+    setDoc(d);
+    setExports(ex);
+    setEvents(a);
+    return ex;
+  }, [id]);
+
+  useEffect(() => {
+    let cancelled = false;
+    let timer;
+    const tick = () =>
+      load()
+        .then((ex) => { if (!cancelled && ex.some((e) => e.status === "queued")) timer = setTimeout(tick, 2000); })
+        .catch((err) => { if (!cancelled) setError(err.status === 404 ? "This document doesn't exist or isn't in your courses." : err.message); });
+    tick();
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [load]);
+
+  const build = async () => {
+    setBuilding(true);
+    setBuildError(null);
+    try {
+      await apiPost(`/classes/${doc.class_id}/lectures/${doc.lecture.id}/exports`);
+      const poll = async () => {
+        const ex = await load();
+        if (ex.some((e) => e.status === "queued")) setTimeout(poll, 2000);
+        else setBuilding(false);
+      };
+      poll();
+    } catch (err) {
+      setBuildError(err.message);
+      setBuilding(false);
+    }
+  };
+
+  if (error) return <div className="p-8" role="alert"><p className="text-sm text-red-700">{error}</p></div>;
+  if (!doc) return <div className="p-8 text-sm text-gray-500" role="status">Loading…</div>;
+
+  const course = classes.find((c) => c.id === doc.class_id);
+  const r = doc.review;
+  const allApproved = r.total > 0 && r.approved + r.exported === r.total;
+  const latest = exports[0];
+  const latestDone = exports.find((e) => e.status === "done");
+  const fileUrl = (e, download) => `${API_BASE}/classes/${doc.class_id}/exports/${e.id}/file${download ? "?download=1" : ""}`;
+  const signoffs = events.filter((e) => e.type === "approve" || e.type === "edited" || e.type === "edit").slice(0, 4);
+  const isProf = roleIn(doc.class_id) === "professor";
 
   return (
     <div className="p-8">
-      {/* Breadcrumb */}
-      <div className="text-sm text-blue-700 font-medium mb-2">BIOL 11000 · Fundamentals of Biology</div>
+      <div className="text-sm text-blue-700 font-medium mb-2">{COURSE_LABEL(course)}</div>
 
       <div className="flex items-start justify-between mb-6">
         <div>
-          <h1 className="text-3xl font-bold text-gray-900">Approved &amp; published</h1>
-          <p className="text-sm text-gray-500 mt-1">Week 4 — Photosynthesis is available to your students.</p>
+          <h1 className="text-3xl font-bold text-gray-900">{latestDone ? "Approved & published" : "Publish accessible version"}</h1>
+          <p className="text-sm text-gray-500 mt-1">
+            {doc.lecture.title} · publishing builds one accessible HTML page from every approved file in this lecture.
+          </p>
         </div>
-        <span className="flex items-center gap-1.5 rounded-full border border-blue-300 bg-blue-50 px-3 py-1 text-xs font-semibold text-blue-800">
-          Published · Monitor mode
+        <span className={`flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold ${latestDone ? "border-blue-300 bg-blue-50 text-blue-800" : "border-gray-300 bg-gray-50 text-gray-700"}`}>
+          {latestDone ? `Published ${formatDateTime(latestDone.updated_at)}` : allApproved ? "Ready to publish" : `${r.approved + r.exported} of ${r.total} pieces approved`}
         </span>
       </div>
 
       <div className="grid grid-cols-3 gap-5">
-        {/* Left 2/3 */}
         <div className="col-span-2 flex flex-col gap-5">
-          {/* Original file card */}
           <div className="rounded-xl border border-gray-200 bg-white p-6">
             <h2 className="text-lg font-semibold text-gray-900 mb-4">Original file</h2>
             <div className="flex items-start gap-3 mb-4">
               <FileIcon />
               <div>
-                <div className="font-semibold text-gray-900">Week 4 — Photosynthesis</div>
-                <div className="text-xs text-gray-500 mt-0.5">
-                  BIOL 11000 · Instructor Name · Uploaded Oct 17, 09:10 EDT
-                </div>
-                <div className="text-xs text-gray-500">Week_04_Photosynthesis.pdf · 12 pages · 4.8 MB</div>
+                <div className="font-semibold text-gray-900">{doc.filename}</div>
+                <div className="text-xs text-gray-500 mt-0.5">Uploaded by {displayName(doc.uploaded_by)} · {formatDateTime(doc.created_at)}</div>
+                <div className="text-xs text-gray-500">{fileTypeLabel(doc.filename)} · {formatSize(doc.size_bytes)}</div>
               </div>
             </div>
             <div className="flex gap-3">
-              <button className="rounded-lg border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 transition-colors">
-                View original
-              </button>
-              <button className="flex items-center gap-1.5 rounded-lg border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 transition-colors">
-                <DownloadIcon /> Download PDF
-              </button>
+              <a href={originalUrl(doc.id)} target="_blank" rel="noreferrer" className="rounded-lg border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 transition-colors">View original</a>
+              <a href={originalUrl(doc.id, { download: true })} className="flex items-center gap-1.5 rounded-lg border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 transition-colors">
+                <DownloadIcon /> Download {fileTypeLabel(doc.filename)}
+              </a>
             </div>
           </div>
 
-          {/* Accessible HTML card */}
           <div className="rounded-xl border border-gray-200 bg-white p-6">
-            <h2 className="text-lg font-semibold text-gray-900 mb-4">Accessible HTML · Version 2</h2>
+            <h2 className="text-lg font-semibold text-gray-900 mb-4">Accessible HTML</h2>
 
-            {/* Preview area */}
-            <div className="rounded-lg border border-gray-200 bg-gray-50 p-6 mb-5 min-h-32 flex items-center justify-center">
-              <div className="text-sm text-gray-500">Preview of accessible version</div>
-            </div>
+            {latestDone ? (
+              <iframe title={`Accessible version of ${doc.lecture.title}`} src={fileUrl(latestDone)} sandbox=""
+                className="h-96 w-full rounded-lg border border-gray-200 mb-5 bg-white" />
+            ) : (
+              <div className="rounded-lg border border-gray-200 bg-gray-50 p-6 mb-5 min-h-32 flex items-center justify-center text-sm text-gray-500 text-center">
+                {latest?.status === "queued" || building ? "Building the accessible page…" : allApproved ? "Not built yet." : "Approve every piece in this lecture before publishing."}
+              </div>
+            )}
+
+            {latest?.status === "failed" && <p role="alert" className="mb-3 text-sm text-red-600">The last build failed: {latest.error}</p>}
+            {buildError && <p role="alert" className="mb-3 text-sm text-red-600">{buildError}</p>}
 
             <div className="flex items-center gap-3">
-              <button className="rounded-lg bg-blue-900 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800 transition-colors">
-                Open accessible version
-              </button>
-              <button className="flex items-center gap-1.5 rounded-lg border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 transition-colors">
-                <DownloadIcon /> Download HTML
-              </button>
+              {latestDone && (
+                <>
+                  <a href={fileUrl(latestDone)} target="_blank" rel="noreferrer" className="rounded-lg bg-blue-900 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800 transition-colors">Open accessible version</a>
+                  <a href={fileUrl(latestDone, true)} className="flex items-center gap-1.5 rounded-lg border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 transition-colors">
+                    <DownloadIcon /> Download HTML
+                  </a>
+                </>
+              )}
+              {isProf && (
+                <button onClick={build} disabled={building || latest?.status === "queued" || !allApproved}
+                  title={!allApproved ? "Every piece must be approved first" : undefined}
+                  className="rounded-lg border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50">
+                  {building || latest?.status === "queued" ? "Building…" : latestDone ? "Rebuild" : "Build accessible HTML"}
+                </button>
+              )}
+              {!allApproved && <Link to={`/review/${doc.id}`} className="text-sm font-semibold text-blue-700 hover:underline">Go to review →</Link>}
             </div>
-            <button className="mt-3 text-xs text-blue-700 hover:underline">Download original PDF →</button>
+            {!isProf && <p className="mt-3 text-xs text-gray-500">Only a professor can publish.</p>}
           </div>
         </div>
 
-        {/* Right sidebar */}
         <div className="flex flex-col gap-5">
-          {/* Human signoff */}
           <div className="rounded-xl border border-gray-200 bg-white p-5">
             <h3 className="font-semibold text-gray-900 mb-3">Human signoff</h3>
-            <div className="mb-4 pb-4 border-b border-gray-100">
-              <div className="font-semibold text-gray-800 text-sm">Instructor Name</div>
-              <div className="text-xs text-gray-500">Approver · Course instructor</div>
-              <div className="text-xs text-gray-400 mt-1">Oct 17, 2026 · 10:02 EDT</div>
-            </div>
-            <div>
-              <div className="font-semibold text-gray-800 text-sm">TA Name</div>
-              <div className="text-xs text-gray-500">Editor · Teaching assistant</div>
-              <div className="text-xs text-gray-400 mt-1">Equation narration and figure alt text edited at 09:38 EDT.</div>
-            </div>
+            {signoffs.length === 0 && <p className="text-xs text-gray-500">No approvals or edits yet.</p>}
+            {signoffs.map((e, i) => (
+              <div key={i} className="mb-3 pb-3 border-b border-gray-100 last:border-0 last:mb-0 last:pb-0">
+                <div className="font-semibold text-gray-800 text-sm">{displayName(e.actor)}</div>
+                <div className="text-xs text-gray-500">{e.type === "approve" ? "Approved" : "Edited"}{e.role ? ` · ${ROLE[e.role]}` : ""}</div>
+                <div className="text-xs text-gray-400 mt-1">{formatDateTime(e.at)}</div>
+              </div>
+            ))}
           </div>
 
-          {/* Publish destination */}
           <div className="rounded-xl border border-gray-200 bg-white p-5">
-            <h3 className="font-semibold text-gray-900 mb-3">Publish destination</h3>
-            <div className="text-sm text-gray-700 mb-1">BIOL 11000 / Fall 2026</div>
-            <div className="text-xs text-gray-500 mb-1">Course materials / Week 4</div>
-            <div className="text-xs text-gray-500 mb-3">Published by Prof. Elena Morris</div>
-            <div className="text-xs text-gray-400 mb-3">Oct 17, 2026 · 10:03 EDT</div>
-            <Link to={`/audit/${id || "week4-photosynthesis"}`} className="text-xs text-blue-700 hover:underline">
-              View audit history →
-            </Link>
-          </div>
-
-          {/* Monitor mode */}
-          <div className="rounded-xl border border-gray-200 bg-white p-5">
-            <span className="inline-block rounded-full bg-blue-100 text-blue-800 text-xs font-semibold px-2.5 py-0.5 mb-3">
-              Monitor mode active
-            </span>
-            <p className="text-xs text-gray-600 mb-3">
-              Next staff review: Nov 17, 2026. You can edit or regenerate later without replacing this published version.
-            </p>
-            <Link to={`/document/${id || "week4-photosynthesis"}`} className="text-xs text-blue-700 hover:underline">
-              Open document monitor →
-            </Link>
+            <h3 className="font-semibold text-gray-900 mb-3">Builds</h3>
+            {exports.length === 0 && <p className="text-xs text-gray-500">None yet.</p>}
+            {exports.slice(0, 5).map((e) => (
+              <div key={e.id} className="text-xs text-gray-600 mb-1">
+                {formatDateTime(e.created_at)} · {e.status} · {e.created_by_email}
+              </div>
+            ))}
+            <Link to={`/audit/${doc.id}`} className="mt-2 inline-block text-xs text-blue-700 hover:underline">View audit history →</Link>
           </div>
         </div>
       </div>
