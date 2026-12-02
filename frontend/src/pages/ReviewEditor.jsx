@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { apiGet, apiPatch, apiPost, originalUrl } from "../lib/api.js";
-import { COURSE_LABEL, NODE_KIND, NODE_STATE, fileTypeLabel, formatDateTime, formatTime } from "../lib/format.js";
+import { COURSE_LABEL, NODE_KIND, NODE_STATE, formatDateTime, formatTime } from "../lib/format.js";
 import { displayName, useSession } from "../lib/session.jsx";
 
 function CheckIcon() {
@@ -235,7 +235,9 @@ export default function ReviewEditor() {
   const waitingForProf = nodes.filter((n) => n.state === "prof_review");
   const done = nodes.filter((n) => n.state === "approved" || n.state === "exported").length;
   const allApproved = nodes.length > 0 && done === nodes.length;
-  const isPdf = fileTypeLabel(doc.filename) === "PDF";
+  // Decide from the type sniffed from the file's bytes, never the filename: an HTML file
+  // renamed .pdf must not be embedded (PIPELINE_REWORK.md item S1).
+  const isPdf = doc.detected_type === "application/pdf";
 
   const bulkApprove = async () => {
     setBulkBusy(true);

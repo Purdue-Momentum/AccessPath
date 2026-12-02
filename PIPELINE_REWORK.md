@@ -264,6 +264,26 @@ comparison script settles disagreements with numbers.
 
 ## Change log
 
+### 2026-12-02: S1 done: "View original" can't run uploaded pages
+
+- `GET /documents/{id}/original` now serves inline only PDFs and PNG/JPEG/GIF/WebP;
+  everything else (HTML, SVG, XHTML, Office files, …) goes out as
+  `application/octet-stream` + `attachment`, so the browser downloads it instead
+  of rendering it on the app's origin.
+- Every response gets `Content-Security-Policy: default-src 'none' …`; non-PDFs
+  also get `sandbox`. PDFs skip `sandbox` because Chrome's PDF viewer won't open
+  inside one (checked: preview still works).
+- The export file's CSP is now the same strict policy plus `sandbox`.
+- Review editor decides whether to embed the original from the sniffed
+  `detected_type`, not the filename (HTML renamed `.pdf` used to be embedded).
+- Files: `backend/apps/uploads/views.py`, `backend/apps/exports/views.py`,
+  `frontend/src/pages/ReviewEditor.jsx`, tests in
+  `backend/apps/uploads/tests/test_documents.py`.
+- Verified: 8 new tests (HTML renamed .pdf, HTML, SVG, XHTML, PPTX download;
+  PDF/PNG/JPEG inline); in the browser a real PDF still previews on the review
+  page, and an HTML file named `notes.pdf` is not embedded and downloads when
+  opened directly.
+
 ### 2026-12-02: Accessibility rules added to the plan (no code changed)
 
 - Found that the AI only gets a short rule list; the project's accessibility

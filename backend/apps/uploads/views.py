@@ -32,6 +32,14 @@ from .serializers import (
 from .services import audit_events, documents_for_class, get_document_for, pipeline_status, progress
 from .tasks import convert_source_file, extract_source_file
 
+# Originals that may open in the browser. Everything else is forced to download.
+INLINE_SAFE_TYPES = {"application/pdf", "image/png", "image/jpeg", "image/gif", "image/webp"}
+# No scripts, plugins or framing by other sites. `sandbox` also disables scripts in anything
+# that slips through; PDFs skip it because Chrome's built-in PDF viewer won't open in a sandbox.
+_BASE_CSP = "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; frame-ancestors 'self'"
+PDF_CSP = f"{_BASE_CSP}; object-src 'self'"
+SANDBOX_CSP = f"{_BASE_CSP}; sandbox"
+
 
 @extend_schema_field(OpenApiTypes.BINARY)
 class _UploadedFileField(serializers.FileField):
@@ -244,11 +252,18 @@ class DocumentOriginal(APIView):
             data = get_bytes(source_file.s3_key)
         except MissingObject:
             return Response({"detail": "The original file is missing from storage."}, status=status.HTTP_404_NOT_FOUND)
-        response = HttpResponse(data, content_type=source_file.detected_type or "application/octet-stream")
-        disposition = "attachment" if request.query_params.get("download") in ("1", "true") else "inline"
+        # Only types a browser shows without running anything are served inline. Anything else
+        # (HTML, SVG, XML, Office files, ...) is sent as an opaque download, so an uploaded page
+        # can never run script on the app's own origin (stored XSS; PIPELINE_REWORK.md item S1).
+        detected = source_file.detected_type or ""
+        safe = detected in INLINE_SAFE_TYPES
+        wants_download = request.query_params.get("download") in ("1", "true")
+        response = HttpResponse(data, content_type=detected if safe else "application/octet-stream")
+        disposition = "inline" if safe and not wants_download else "attachment"
         quoted = urllib.parse.quote(source_file.original_name)
         response["Content-Disposition"] = f"{disposition}; filename*=UTF-8''{quoted}"
         response["X-Content-Type-Options"] = "nosniff"
         # Previewed in an <iframe> on our own pages; still refuses framing by other sites.
         response["X-Frame-Options"] = "SAMEORIGIN"
+        response["Content-Security-Policy"] = PDF_CSP if detected == "application/pdf" else SANDBOX_CSP
         return response

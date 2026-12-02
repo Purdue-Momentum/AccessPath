@@ -260,3 +260,44 @@ def test_done_file_without_job_rows_is_ready(api, world):
     login(api, world["ta"])
     body = api.get(f"/api/v1/documents/{sf.id}/status").json()
     assert (body["pipeline_status"], body["done"], body["progress"]) == ("ready", True, 100)
+
+
+# ---- S1: an uploaded page must never run on the app's origin ----
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("detected, name", [
+    ("text/html", "notes.pdf"),           # HTML renamed .pdf
+    ("text/html", "evil.html"),
+    ("image/svg+xml", "diagram.svg"),      # SVG can carry script
+    ("text/xml", "page.xhtml"),
+    ("application/vnd.openxmlformats-officedocument.presentationml.presentation", "slides.pptx"),
+])
+def test_original_unsafe_types_download_as_opaque_bytes(api, world, detected, name):
+    sf = world["upload"](name=name)
+    sf.detected_type = detected
+    sf.save()
+    login(api, world["ta"])
+    with patch("apps.uploads.views.get_bytes", return_value=b"<script>alert(1)</script>"):
+        res = api.get(f"/api/v1/documents/{sf.id}/original")
+
+    assert res.status_code == 200
+    assert res["Content-Type"] == "application/octet-stream"
+    assert res["Content-Disposition"].startswith("attachment;")
+    assert "sandbox" in res["Content-Security-Policy"]
+    assert res["X-Content-Type-Options"] == "nosniff"
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("detected", ["application/pdf", "image/png", "image/jpeg"])
+def test_original_safe_types_still_open_inline(api, world, detected):
+    sf = world["upload"]()
+    sf.detected_type = detected
+    sf.save()
+    login(api, world["ta"])
+    with patch("apps.uploads.views.get_bytes", return_value=b"x"):
+        res = api.get(f"/api/v1/documents/{sf.id}/original")
+
+    assert res["Content-Type"] == detected
+    assert res["Content-Disposition"].startswith("inline;")
+    assert "script-src" not in res["Content-Security-Policy"]  # default-src 'none' covers scripts
+    assert "default-src 'none'" in res["Content-Security-Policy"]
