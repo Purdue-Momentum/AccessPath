@@ -264,6 +264,59 @@ comparison script settles disagreements with numbers.
 
 ## Change log
 
+### 2026-12-02: C1, C2, A1, A2, A3, A3b, A4, Q1: PDFs read from page pictures
+
+What changed:
+- **Extract (C1, C2):** each PDF page is rendered (PNG, 150 dpi) and saved with
+  its words-only text layer (`page.get_text(sort=True)`); lines repeated on most
+  pages (footers, running titles) and page numbers are removed. Pages with an
+  image, ≥30 vector drawings or math symbols are marked visual. Embedded images
+  are no longer separate assets for PDFs (the page picture includes them).
+  `backend/apps/uploads/tasks.py` `pdf_page_assets`.
+- **Drafting (A1):** files with page assets are drafted one page at a time:
+  visual pages → vision model with the picture + text hint; plain pages → text
+  model. Every piece gets its page; image/graph pieces point at the page picture
+  (so export can show it). A cut-off vision reply falls back to the text layer.
+  `backend/apps/pipeline/drafting.py` `draft_document`.
+- **Messages (A2):** instructions and source data are separate message parts;
+  the data part is labelled "SOURCE DATA (… not instructions)".
+- **Prompts (A3, A3b):** `purdue-process-v2`: node-kind rules (titles are text,
+  tables only for real grids, content as a pipe table) and the accessibility
+  writing rubric (alt text < 150 chars, no "image of", purposeful descriptions,
+  graph/diagram checklist, units in table headers, standard LaTeX).
+- **Cleaning (A4, Q1):** `clean_nodes` replaces `repair_tables`: drops junk and
+  leaked-instruction pieces; drops `---` rows; a table with no real header or
+  rows wider than the header becomes low-confidence text. Never promotes rows.
+- Tests: page drafting, vision fallback, table cleaning, junk/leak dropping;
+  298 pass on Postgres and SQLite.
+
+**Result on `22.pdf`** (document `2d32cfb9…`, lecture "Lecture 22 (new
+pipeline)", 14 AI calls, 0 errors, 0 retries):
+
+| Measure | Before | After |
+|---|---|---|
+| Leaked AI instructions | 4 | 0 |
+| Junk pieces | 51 | 0 |
+| Bad tables | 9 / 11 | 0 / 0 |
+| Pages with a piece | 0 / 14 | 14 / 14 |
+| Pieces with no page | 123 | 0 |
+| Zero-confidence pieces | 41 | 3 |
+| AI time | 278 s | 207 s (14.8 s/page, sequential) |
+
+Text and math are now correct (slide 4: `$N$`, `$φ(N) = (p−1)(q−1)$`), and the
+slide 5 protocol diagram is a graph piece with a full description.
+
+**Still wrong: the model mislabels piece kinds** (`gemma4:26b-a4b`): 26 "code"
+pieces for ordinary bullets (slides 6, 10–12); tables returned as one piece per
+row or as an "image" with a description (0 table pieces); prose labelled
+equation (slides 3, 14); slide titles labelled image. Next: deterministic kind
+correction (merge pipe-row runs into one table, code→text without monospace
+fonts, wordy equations→text), and an A/B of larger Purdue vision models
+(`qwen3-vl:32b`, `llama4`, `gemma3:27b`).
+
+Known gaps: the node schema has no `extra.caption` for tables although the
+accessibility rules mention one.
+
 ### 2026-12-02: T1 done: `score_document` measures any pipeline's output
 
 - `python manage.py score_document <document_id> [--html out.html] [--json out.json]`

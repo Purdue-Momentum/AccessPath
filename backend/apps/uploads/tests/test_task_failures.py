@@ -32,7 +32,7 @@ class Unreadable(Exception):
     "task, stage, breaks",
     [
         (convert_source_file, ProcessingJob.Stage.CONVERT, "apps.uploads.tasks.MarkItDown.convert_stream"),
-        (extract_source_file, ProcessingJob.Stage.EXTRACT, "apps.uploads.tasks.parse_pdf"),
+        (extract_source_file, ProcessingJob.Stage.EXTRACT, "apps.uploads.tasks.pdf_page_assets"),
     ],
 )
 def test_unreadable_file_marks_job_and_file_failed(broken_pdf, task, stage, breaks):

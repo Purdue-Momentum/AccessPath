@@ -294,6 +294,68 @@ def parse_pdf(stream, source_file):
     
     return assets
 
+
+# ---- PDF pages for the vision model (PIPELINE_REWORK.md items C1, C2) ----
+
+PAGE_DPI = 150
+# A page is "visual" (layout, math or a diagram that only the picture shows) when it has an
+# embedded image, at least this many vector drawings, or math symbols in its text.
+VISUAL_DRAWINGS = 30
+MATH_CHARS = set("∈∉∗∑∏∫√≤≥≠≈≡→←↔⇒⇔↦⊂⊆∪∩∀∃∞∂∇πθλμσφψωαβγδεΣΠΩΔ×·±²³⁻ⁿ₀₁₂₃")
+# A line that repeats on at least this share of pages (and on 3+ pages) is slide chrome:
+# footers, running titles, logos. Removed from the text hint.
+CHROME_SHARE = 0.5
+
+
+def _page_lines(page):
+    return [line.strip() for line in page.get_text("text", sort=True).splitlines() if line.strip()]
+
+
+def _chrome_lines(pages_lines):
+    counts = {}
+    for lines in pages_lines:
+        for line in set(lines):
+            counts[line] = counts.get(line, 0) + 1
+    need = max(3, int(len(pages_lines) * CHROME_SHARE))
+    return {line for line, n in counts.items() if n >= need}
+
+
+def _is_page_number(line):
+    return line.replace("/", "").replace(" ", "").isdigit()
+
+
+def pdf_page_assets(stream, source_file):
+    """
+    One asset per PDF page: a PNG render plus the page's words-only text (chrome removed).
+
+    MarkItDown guesses tables from word positions and flattens math, which turned slide
+    decks into garbage; the vision model reads the page picture instead and uses this text
+    only to get spelling and symbols right. Embedded images are not sent separately for
+    PDFs: the page picture already contains them, so they'd be described twice.
+    """
+    doc = pymupdf.open(stream=stream, filetype="pdf")
+    pages_lines = [_page_lines(page) for page in doc]
+    chrome = _chrome_lines(pages_lines) if doc.page_count >= 3 else set()
+    assets = []
+    for page, lines in zip(doc, pages_lines, strict=True):
+        number = page.number + 1
+        text = "\n".join(line for line in lines if line not in chrome and not _is_page_number(line))
+        visual = bool(page.get_images()) or len(page.get_drawings()) >= VISUAL_DRAWINGS \
+            or any(ch in MATH_CHARS for ch in text)
+        key = class_key(source_file.klass_id, "pages", uuid.uuid4(), f"page-{number}.png")
+        put_bytes(key, page.get_pixmap(dpi=PAGE_DPI).tobytes("png"), content_type="image/png")
+        rect = page.rect
+        assets.append({
+            "key": key,
+            "kind": "page",
+            "page": number,
+            "box": [0.0, 0.0, float(rect.width), float(rect.height)],
+            "text": text,
+            "visual": visual,
+        })
+    return assets
+
+
 @shared_task
 def extract_source_file(source_file_id: str) -> None:
     
@@ -341,7 +403,8 @@ def extract_source_file(source_file_id: str) -> None:
             assets = parse_pptx(stream=stream, source_file=source_file)
 
         elif source_file.extension.lower() == ".pdf":
-            assets = parse_pdf(stream=stream, source_file=source_file)
+            # Page pictures + text for the vision model; they include any embedded images.
+            assets = pdf_page_assets(stream=stream, source_file=source_file)
 
         elif source_file.extension.lower() == ".docx":
             soffice = shutil.which("soffice") or shutil.which("libreoffice")
