@@ -264,6 +264,33 @@ comparison script settles disagreements with numbers.
 
 ## Change log
 
+### 2026-12-02: T1 done: `score_document` measures any pipeline's output
+
+- `python manage.py score_document <document_id> [--html out.html] [--json out.json]`
+  scores an already-processed upload, whichever pipeline produced it, so ours
+  and Hank's branch can be compared on the same file. Read-only.
+- Measures: leaked AI instructions, junk pieces, equations that convert to
+  MathML, bad/fake tables, pieces without a page, page coverage, visual pages
+  (PDF pages with images or ≥30 vector drawings) that got a figure piece,
+  zero/mean confidence, seconds per stage and per page, pieces that would block
+  export, and the draft HTML.
+- Detectors live in `backend/apps/pipeline/quality.py` so the junk filter (Q1)
+  reuses them. 15 tests in `apps/pipeline/tests/test_quality.py`.
+
+**Baseline: `22.pdf` with the current pipeline** (document `4676a966…`, 2026-11-30):
+
+| Measure | Baseline | Target |
+|---|---|---|
+| Pieces | 123 (71 text, 41 equation, 11 table, 0 figure) | |
+| Leaked AI instructions | 4 | 0 |
+| Junk pieces | 51 | 0 |
+| Bad tables | 9 / 11 | 0 |
+| Pieces with no page number | 123 | 0 |
+| Pages with a piece | 0 / 14 | 14 / 14 |
+| Visual pages with a figure piece | 0 / 6 | 6 / 6 |
+| Zero-confidence pieces | 41 | |
+| AI time | 278 s (≈20 s/page) | |
+
 ### 2026-12-02: S2 done: the server checks uploads before saving anything
 
 - Every file is checked before any is saved: extension must be one we can
