@@ -264,6 +264,27 @@ comparison script settles disagreements with numbers.
 
 ## Change log
 
+### 2026-12-02: S2 done: the server checks uploads before saving anything
+
+- Every file is checked before any is saved: extension must be one we can
+  process (`.pdf .docx .pptx .png .jpg .jpeg .gif .webp`), the file's bytes must
+  sniff as that type (libmagic on the first 8 KB), not empty, and at most
+  `MAX_UPLOAD_BYTES` (200 MB; the setting existed but was never used).
+  Bad type → 400 with a plain reason, too big → 413.
+- Saving happens inside one database transaction, so a bad file can't leave
+  earlier files half-saved; processing starts only after the commit.
+- Files are hashed in chunks and streamed to storage (`s3.put_fileobj`) instead
+  of being read whole into memory.
+- Upload page limit changed from 250 MB to 200 MB to match the server.
+- Files: `backend/apps/uploads/views.py` (`check_upload`, `sniff_type`,
+  `sha256_of`), `backend/apps/storage/s3.py`, `frontend/src/pages/Upload.jsx`,
+  `backend/apps/uploads/tests/test_upload_files.py` (tests now upload a real tiny
+  PDF instead of a `.txt`).
+- Verified: 9 new tests (fake PDF, HTML, SVG, no extension, empty, oversized,
+  one bad file saves nothing, hashing/streaming); live: fake `notes.pdf`
+  refused, real + fake together refused with nothing saved, real PDF saved and
+  downloaded back byte-identical.
+
 ### 2026-12-02: S1 done: "View original" can't run uploaded pages
 
 - `GET /documents/{id}/original` now serves inline only PDFs and PNG/JPEG/GIF/WebP;
