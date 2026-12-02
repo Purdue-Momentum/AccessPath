@@ -1,0 +1,296 @@
+# Pipeline rework: why the accessible output was garbage, and what we changed
+
+Living log, updated as each step lands. Newest entries go at the top of the
+[Change log](#change-log). If you only read one section, read
+[Decision](#decision).
+
+**Owners:** Ethan (with Claude Code). Hank is working on a separate branch on
+the "text-only Markdown" idea; see [Working with Hank's branch](#working-with-hanks-branch).
+
+---
+
+## The problem
+
+Uploading `22.pdf` (Lecture 22, RSA Assumption, 14 Beamer slides) produced an
+accessible HTML page that was unusable:
+
+- the AI's own instructions appeared in the page ("Split this Markdown chunk
+  into text, code, equation and table nodes…", `lecture_context`, `schema_version`)
+- 45 lines that were just a quote mark, 290 lines of one or two characters
+- sentences chopped into fake tables, then "read as sentences" into nonsense
+- math flattened (`x^e` → `xe`, `Z*_N` → `Z∗` / `N` on separate lines)
+- the protocol diagram on slide 5 missing entirely
+- all 123 review pieces had page = unknown; all 41 "equations" had confidence 0
+
+## Root causes (with evidence)
+
+Investigated 2026-12-02 by dumping each pipeline stage for `22.pdf`
+(Markdown from convert, assets from extract, nodes from the AI, final HTML)
+and comparing against renders of the original slides.
+
+| # | Cause | Where | Evidence |
+|---|---|---|---|
+| 1 | **The PDF converter shreds slides.** MarkItDown (pdfminer + table detection) guesses tables from word positions; slide layouts fool it. | `uploads/tasks.py` `convert_source_file` | Slide 4's three bullets became `\| Earlier, \| we have seen how \| to generate \|…`. Slide 9's real table became nonsense columns. No page markers, so every node has page = null. Footer "RSAAssumption" repeated per slide. |
+| 2 | **Math needs the picture.** Superscripts/subscripts are positional; plain text loses them even without table detection. | text extraction in general | Words-only (pdfminer) output of slide 4 still reads `x e`, `Z∗` newline `N`, `Pn`. |
+| 3 | **Diagrams are never extracted.** Beamer draws diagrams, boxes and table rules as vector shapes. Extract only looks for embedded raster images. | `uploads/tasks.py` `parse_pdf` → `page.get_images()` | 0 assets for the whole deck (slides have 0 images, 20–119 vector drawings each). The vision model was never called. |
+| 4 | **The AI only sees broken text.** It never sees the slide, so it can't recover layout, math or diagrams. | `pipeline/drafting.py` `draft_document` | Equations returned with confidence 0. |
+| 5 | **Instructions and slide content are sent as one string.** With garbled input the model echoed its instructions as content. | `pipeline/drafting.py` `_messages` | Nodes 13–16 of `22.pdf` were prompt text; nodes 17–29 were `“`. |
+| 6 | **No quality gate.** Junk pieces flow straight to review and export. | drafting → review → export | 1-char nodes, `------` separator rows, leaked prompts all exported. |
+| 7 | **Our own table "repair" made it look worse.** Added 2026-11-30 so ragged tables wouldn't fail the whole document; on fake tables it promoted garbage rows to headers and kept `---` separator rows. | `pipeline/drafting.py` `repair_tables` (uncommitted) | "Table 1 read as sentences: We also. we have seen how: saw how to efficiently…" |
+
+## Options considered
+
+| Option | Fixes fake tables | Fixes math | Fixes diagrams | Fixes real tables | Notes |
+|---|---|---|---|---|---|
+| A. Keep MarkItDown as is | ✗ | ✗ | ✗ | ✗ | Current state. |
+| B. MarkItDown / pdfminer **words only** (Hank's idea) | ✓ | ✗ | ✗ | ✗ | Tested on slides 4–5: sentences readable, math still `x e`, diagram arrows and direction lost. |
+| C. **Slide image + words-only text → vision model**, one call per page | ✓ | ✓ | ✓ | mostly | Prototype on slides 4, 5, 9 with `gemma4:26b-a4b`: slide 4 perfect (`$x^e$`, `$Z^*_N$`), slide 5 diagram described with every message in order, slide 9 correct numbers but returned as lines instead of one table (prompt/schema fix). |
+
+## Decision
+
+**Send the AI the page, not a broken transcription of it.** For PDFs, each page
+is rendered as an image and sent to the vision model together with its
+words-only text layer (Hank's idea, used as an input). The image is the source of
+truth for layout, math, tables and diagrams; the text keeps spelling and symbols
+exact and discourages invented words.
+
+Routing by file type (revised 2026-12-02 after checking each converter):
+
+| File | Path | Why |
+|---|---|---|
+| PDF, page with drawings/images/math | Page image + text layer → vision model | Layout, math and diagrams exist only in the picture. |
+| PDF, plain-prose page | Text layer → text model | Cheaper and faster; nothing visual to lose. |
+| PowerPoint slide, text/tables/charts/pictures only | MarkItDown (+ vision for each picture) | PowerPoint stores real tables, charts and slide numbers; MarkItDown reads them correctly. |
+| PowerPoint slide with equations or drawn-shape diagrams/SmartArt | Rendered slide image + MarkItDown text → vision model | MarkItDown has no PowerPoint equation support; our extract only finds pictures, not shapes and arrows. |
+| Word | MarkItDown (+ vision for each picture) | MarkItDown converts Word equations to LaTeX and keeps real tables. |
+| Image upload | Vision model, one node | Already works. |
+
+Tradeoffs accepted: more vision calls (measured per page by the comparison
+script before we commit to defaults); a model can still misread, which the text
+layer, confidence, automatic flags and human review guard against.
+
+## Full fix plan
+
+Every issue found so far, grouped by area. Each item: what's wrong → the fix →
+files → done when. Order of work is in [Order of work](#order-of-work).
+
+### S. Security (from Hank's review, verified)
+
+- **S1 Stored XSS via "View original"** (high). Uploaded HTML/SVG is served
+  inline on the app's origin; an HTML file renamed `.pdf` runs inside the review
+  page iframe. → Serve inline only `application/pdf` and raster images,
+  everything else as a download `application/octet-stream`; add
+  `Content-Security-Policy: default-src 'none'; … sandbox`; decide the review
+  iframe from `detected_type`, not the filename. Also add `sandbox` to the export
+  file CSP. Files: `uploads/views.py` `DocumentOriginal`, `exports/views.py`
+  `ExportFile`, `frontend/src/pages/ReviewEditor.jsx`. Done when: an uploaded
+  `.html` (also renamed `.pdf`) downloads instead of rendering; PDF preview still
+  works; tests cover both.
+- **S2 No server-side upload limits.** `MAX_UPLOAD_BYTES` is unused; any type is
+  accepted; whole files are read into memory; a bad 3rd file leaves files 1–2
+  half-saved. → Check size and extension + sniffed type against an allowlist
+  for every file before saving any; hash and upload in chunks. Files:
+  `uploads/views.py` `UploadFiles`. Done when: oversized → 413, wrong type → 400,
+  nothing partially saved; tests.
+- **S3 Production settings.** `DEBUG` defaults to true, `SECRET_KEY` has a public
+  default, no secure-cookie/HTTPS settings. → `DEBUG` default false, no default
+  secret outside dev, `SESSION/CSRF_COOKIE_SECURE`, SSL redirect, HSTS behind
+  env vars. Files: `config/settings.py`, `.env.example`. Done when: `.env` with
+  `DJANGO_DEBUG=true` runs locally unchanged; prod defaults are safe.
+- **S4 Hardening** `class_key` rejects `.`/`..`/slashes in parts; use RFC 5987
+  filenames in `presign_download`. **S5 Cleanup** remove the unused Anthropic
+  settings, `.env.example` block and `anthropic` requirement.
+
+### C. Conversion and extraction (what the AI receives)
+
+- **C1 PDFs become page images + text layer.** Extract renders each page (PNG,
+  ~150 dpi) and saves it plus the page's words-only text; pages are classified
+  "visual" (drawings/images/math glyphs) or "plain prose". Files:
+  `uploads/tasks.py` (`extract_source_file`, new `pdf_pages`), assets format in
+  `ParsedDocument.assets` (new kind `page`). Done when: `22.pdf` yields 14 page
+  assets with text and correct visual/plain flags.
+- **C2 Strip slide chrome.** Lines repeated on most pages ("RSAAssumption"
+  footer, page numbers, Beamer navigation) are removed from the text hint.
+- **C3 PowerPoint visual slides.** Render slides (LibreOffice → PDF → page
+  images) and route slides with equations or drawn shapes/SmartArt/connectors
+  through the vision path; keep MarkItDown for plain slides. Files:
+  `uploads/tasks.py` `parse_pptx`. Done when: a test deck's equation and
+  arrow diagram come out right.
+- **C4 Word.** Keep MarkItDown (handles equations and tables); verify images
+  via the existing LibreOffice → PDF route. Done when: a test `.docx` with an
+  equation, table and image converts correctly.
+- **C5 Scanned PDFs** (no text layer) work through the vision path with an
+  empty hint. Done when: a scanned page produces text nodes.
+
+### A. AI step
+
+- **A1 Per-page drafting.** One AI call per page (vision for visual pages, text
+  model for plain ones), page number on every node. Files: `pipeline/drafting.py`
+  `draft_document`, `pipeline/processing.py`.
+- **A2 Separate instructions from content.** System + instruction message, then
+  a separate data message with the image; reject any node that echoes the
+  instructions. Files: `pipeline/drafting.py` `_messages`, `pipeline/prompts.py`
+  (new prompt version).
+- **A3 Tighter output rules.** Real grids must be `table` nodes; headings use
+  real levels (no `heading_level` 5/6 on table rows); slide titles are text,
+  not tables/graphs; inline math in LaTeX. Prompt + validation in
+  `pipeline/contract.py`.
+- **A3b Give the AI the accessibility writing rules.** Today every AI call gets
+  only the short `SYSTEM` rule list in `pipeline/prompts.py`; the project's
+  rulebook (`backend/docs/accessibility-rules.md`) is used only by the export
+  code and never reaches the AI. Add its content-writing rubric to the
+  instructions (new prompt version):
+  - alt text under 150 characters, never starting "image of" / "picture of";
+  - descriptions say why the picture is in the lecture, using the lecture's
+    AI context (`ta_context`);
+  - graphs: type, both axes with units, range, trend, key points, takeaway;
+  - tables: header row, units in headers, one fact per cell, a caption
+    (`extra.caption`), `row_headers` when the first column labels rows;
+  - equations: LaTeX that `latex2mathml` converts (no `\SI` and similar).
+  Page-level rules (headings, language, contrast, MathML/table markup, focus)
+  stay in the export code; the AI doesn't need them. Files:
+  `pipeline/prompts.py`. Done when: the prompt includes the rubric and the
+  golden-set output scores ≥ 1 on every rubric line.
+- **A4 Replace `repair_tables`** (cause #7): drop `---` separator rows; a table
+  that's still malformed is retried once, then kept as text and flagged — never
+  promoted rows to headers.
+- **A5 Keep:** split-and-retry on cut-off replies, renumbering node ids (both
+  from 2026-11-30, committed with tests).
+- **A6 Parallel pages.** Pages run concurrently (Celery group within the
+  existing Purdue rate limiter) instead of one long sequential run.
+- **A7 One bad page doesn't fail the file.** A page that fails after retries
+  becomes a flagged "couldn't convert page N" node; the rest of the document
+  still goes to review.
+- **A8 Regenerate sees the slide.** `draft_revision` gets the page image for
+  page-based nodes (today it only gets an image for picture assets).
+- **A9 Diagrams get a picture in the HTML.** Graph/image nodes from a page
+  carry a crop (model box, validated) or the full page image, so export shows
+  the figure plus its description, not the description alone.
+
+### Q. Quality gate (before humans see it)
+
+- **Q1 Junk filter:** drop empty, 1–2 character, quote-only and separator-only
+  nodes.
+- **Q1b Check the accessibility rules right after drafting**, not only at
+  export. Today `apps/exports/checks.py` catches some of these only when someone
+  publishes, and others never. After the AI drafts, run the same checks per
+  node and flag failures with a plain reason for the reviewer: alt text missing
+  or over 150 characters, alt text starting "image of"/"picture of", graph with
+  no long description, LaTeX that `latex2mathml` can't convert, table without a
+  header row or with uneven rows. Reuse the export checks so drafting and export
+  agree. Files: `pipeline/processing.py` (after nodes are created),
+  `exports/checks.py` (shared check functions), review flags. Done when: a node
+  that would break or weaken the export is flagged in review with the reason,
+  and publishing never fails on a rule a reviewer wasn't told about. **Q2 Auto-flag** low-confidence nodes (e.g. < 0.4) with the reason so
+  reviewers start there. **Q3 Document health:** if junk/flags exceed a
+  threshold, the document shows "needs attention" instead of "ready".
+
+### R. Review and publishing
+
+- **R1 Slide next to its pieces** in the review editor (page image + pieces for
+  that page, page by page).
+- **R2 Approve a page at a time** (approve every piece on page 5 at once) for the
+  TA step and the professor step, keeping per-piece audit entries; no
+  approve-everything-unseen button.
+- **R3 "Published" state.** A finished export moves its nodes to `exported`
+  (today nothing does, so documents stay "Approved").
+- **R4 Retry button** for failed documents (re-run processing on the stored
+  original) instead of re-uploading.
+
+### P. Progress
+
+- **P1 Real AI progress:** `progress_done/total` on the AI job, weighted bar
+  (convert+extract 10%, AI 90%), "slide 6 of 14 · about 2 min left", per-page
+  entries in Live activity. Files: `uploads/models.py` (+migration),
+  `pipeline/processing.py`, `uploads/services.py`, `DraftProgress.jsx`.
+
+### T. Testing and measurement
+
+- **T1 Comparison script** (`backend/scripts/compare_pipeline.py`): runs a
+  pipeline variant on a file, writes the HTML and a score (leaked prompt, junk
+  nodes, math that parses, table sanity, page coverage, seconds per page).
+- **T2 Golden set:** `22.pdf`, a prose PDF, a scanned page, a `.pptx` with an
+  equation and arrow diagram, a `.docx` with equation/table/image.
+- **T3 CI without the AI:** recorded model replies for the golden set so the
+  pipeline is tested in CI; the live script is run by hand.
+
+### D. Data, docs and housekeeping
+
+- **D1 Clean up local data:** the three failed `22.pdf` copies and the
+  unreviewed Lecture 22 export (all 164 pieces were approved without review on
+  2026-11-30 to preview the HTML).
+- **D2 `seed_demo` stores a real PDF** so "View original" works on the demo.
+- **D3 Keep this file and the Obsidian record current** (change log per step).
+- **D4 Branch hygiene:** commit the 2026-11-30 fixes we keep (split-and-retry,
+  renumbering, clearer failure messages); coordinate with Hank's branch (below).
+
+### L. Product gaps (not pipeline, later)
+
+Upload page "context" and "options" aren't sent (send context as lecture AI
+context); edit/archive a course; Purdue email verification; "Remember me" does
+nothing; deployment (real S3 bucket, production server, S3 settings).
+
+## Order of work
+
+| When | Items | Why this order |
+|---|---|---|
+| Tonight, first | S1, S2 | Small, and S1 is serious. |
+| Tonight | T1 (+ `22.pdf` in T2) | Measure before changing the pipeline, so every later step is judged on numbers. |
+| Tonight | C1, C2, A1, A2, A3, A3b, A4, Q1 | The core fix for PDFs, with the accessibility rules in the prompt. |
+| Tonight, if time | R1, P1 | Makes the result reviewable and the wait visible. |
+| Next session | A6, A7, A8, A9, Q1b, Q2, Q3, R2, R3, R4, C3, C4, C5, rest of T2, T3 | Robustness, PowerPoint/Word visuals, review speed. |
+| Before any deployment | S3, S4, S5, L deployment items | Only matter once it's online. |
+| Ongoing | D1–D4 | |
+
+## Working with Hank's branch
+
+Both efforts touch `backend/apps/uploads/tasks.py` and
+`backend/apps/pipeline/drafting.py`. To avoid fighting over the same code:
+Hank owns the words-only text extraction in the convert step; we build page
+images and the per-page vision calls that use his text as an input. The
+comparison script settles disagreements with numbers.
+
+## Security review status (Hank's report, verified against this checkout)
+
+| Finding | Verdict | Status |
+|---|---|---|
+| Stored XSS via `/documents/{id}/original` (HTML/SVG served inline; HTML renamed `.pdf` runs in the review page iframe) | Confirmed, high | Plan item S1 |
+| No upload size limit or file-type allowlist on the server (`MAX_UPLOAD_BYTES` unused) | Confirmed, medium | Plan item S2 |
+| Insecure defaults (`DEBUG`, `SECRET_KEY`, secure-cookie/HTTPS settings) | Partly; matters on deploy | Plan item S3 |
+| `class_key` path traversal | Not confirmed (Django strips paths) | Plan item S4 (hardening) |
+| Leftover Anthropic settings | Confirmed, informational | Plan item S5 |
+
+---
+
+## Change log
+
+### 2026-12-02: Accessibility rules added to the plan (no code changed)
+
+- Found that the AI only gets a short rule list; the project's accessibility
+  rulebook is used by the export code but never given to the AI, and content
+  rules are only checked at publish time (or not at all).
+- Added **A3b** (give the AI the content-writing rubric) and **Q1b** (check
+  those rules right after drafting and flag failures for reviewers).
+
+### 2026-12-02: Full fix plan (no code changed)
+
+- Wrote the [Full fix plan](#full-fix-plan): every issue found, grouped (S, C, A,
+  Q, R, P, T, D, L), with files and "done when", plus the order of work.
+- Revised the routing: Word and plain PowerPoint slides stay on MarkItDown
+  (MarkItDown converts Word equations to LaTeX and reads real PowerPoint
+  tables/charts); only PDFs and visual PowerPoint slides use page images.
+- New issues found while checking: exports never mark pieces "published" (R3),
+  regenerate doesn't see the slide (A8), vector diagrams export without a
+  picture (A9), no retry for failed files (R4).
+
+### 2026-12-02: Investigation and decision (no code changed)
+
+- Dumped every stage for `22.pdf` and compared with the original slides;
+  root causes above.
+- Tested words-only extraction (option B) and slide-image vision (option C) on
+  slides 4, 5 and 9; chose C with B as input.
+- Verified Hank's security findings against the code.
+- Uncommitted from 2026-11-30, to be revised: `repair_tables`,
+  split-and-retry on cut-off replies (`incomplete_generation`), renumbering of
+  model node ids, clearer failure messages on the progress page. Split-and-retry
+  and renumbering stay; `repair_tables` will be replaced (cause #7).
