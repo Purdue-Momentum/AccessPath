@@ -44,6 +44,70 @@ def asset_manifest(assets, class_id):
     return manifest
 
 
+def renumber(data):
+    """Give the model's nodes ids n1..nK and orders 0..K-1 (final ids are reassigned later anyway)."""
+    nodes = data.get("nodes") if isinstance(data, dict) else None
+    if isinstance(nodes, list):
+        for i, node in enumerate(nodes):
+            if isinstance(node, dict):
+                node["id"], node["order"] = f"n{i + 1}", i
+    return data
+
+
+def split_for_retry(text):
+    """Split a chunk near its middle at a paragraph (or line) break, for a shorter retry."""
+    middle = len(text) // 2
+    for sep in ("\n\n", "\n", " "):
+        cut = text.rfind(sep, 0, middle + 1)
+        if cut <= 0:
+            cut = text.find(sep, middle)
+        if cut > 0:
+            return text[:cut], text[cut:]
+    return text[:middle], text[middle:]
+
+
+# A cut-off reply ("incomplete_generation") is retried on halves of the chunk this many times deep.
+MAX_SPLIT_DEPTH = 3
+MIN_SPLIT_CHARS = 400
+
+
+def repair_tables(data):
+    """
+    Make the model's tables well-formed instead of failing the whole document.
+
+    Models often return a header-less table, a blank header cell, or ragged rows
+    (common with slide decks). The contract rightly rejects those, but one bad table
+    used to sink every page of the upload. Repairs, in place:
+    - no headers: promote the first row to headers;
+    - blank header cells: name them "Column N";
+    - short rows: pad with empty cells (long rows widen the headers);
+    - nothing tabular left: keep the content as a plain text node.
+    Anything that isn't a dict-shaped table is left alone for validate_document to judge.
+    """
+    nodes = data.get("nodes") if isinstance(data, dict) else None
+    if not isinstance(nodes, list):
+        return data
+    for node in nodes:
+        if not isinstance(node, dict) or node.get("kind") != "table" or not isinstance(node.get("extra"), dict):
+            continue
+        extra = node["extra"]
+        headers, rows = extra.get("headers"), extra.get("rows")
+        if not isinstance(headers, list) or not isinstance(rows, list) or not all(isinstance(r, list) for r in rows):
+            continue
+        headers = [h if isinstance(h, str) else str(h) for h in headers]
+        rows = [[c if isinstance(c, str) else str(c) for c in r] for r in rows if r]
+        if not any(h.strip() for h in headers) and rows:
+            headers, rows = rows[0], rows[1:]
+        width = max([len(headers)] + [len(r) for r in rows])
+        if width == 0:
+            node["kind"], node["extra"] = "text", {"heading_level": None}
+            continue
+        headers = headers + [""] * (width - len(headers))
+        extra["headers"] = [h.strip() or f"Column {i + 1}" for i, h in enumerate(headers)]
+        extra["rows"] = [r + [""] * (width - len(r)) for r in rows]
+    return data
+
+
 def chunks(raw):
     if len(raw) > MAX_MARKDOWN_BYTES:
         raise ContractError("Markdown exceeds processing size limit")
@@ -103,19 +167,34 @@ def _messages(instruction, data, image=None):
 
 def draft_document(*, raw, manifest, context, load_asset, accounting, heartbeat=lambda: None):
     records = []
-    for page, text in chunks(raw):
+
+    def draft_text(page, text, depth=0):
         heartbeat()
-        result = client.complete(
-            model=model_for("text"), messages=_messages(prompts.TEXT, {
-                "lecture_context": context, "page": page, "markdown": text,
-            }), schema=output_schema({"text", "code", "equation", "table"}),
-            purpose="process", prompt_version=prompts.PROCESS_VERSION, **accounting,
-        )
+        try:
+            result = client.complete(
+                model=model_for("text"), messages=_messages(prompts.TEXT, {
+                    "lecture_context": context, "page": page, "markdown": text,
+                }), schema=output_schema({"text", "code", "equation", "table"}),
+                purpose="process", prompt_version=prompts.PROCESS_VERSION, **accounting,
+            )
+        except client.ProviderError as exc:
+            # The reply ran out of room (long tables, reasoning models): retry on halves.
+            if str(exc) != "incomplete_generation" or depth >= MAX_SPLIT_DEPTH or len(text) < MIN_SPLIT_CHARS:
+                raise
+            for half in split_for_retry(text):
+                if half.strip():
+                    draft_text(page, half, depth + 1)
+            return
+        renumber(result.data)
+        repair_tables(result.data)
         validate_document(result.data, assets={})
         for node in result.data["nodes"]:
             # Page provenance is supplied by the adapter, not guessed by the model.
             node["source_ref"] = {"page": page, "asset_id": None, "box": None}
             records.append((node, result.model))
+
+    for page, text in chunks(raw):
+        draft_text(page, text)
     for asset in manifest.values():
         heartbeat()
         result = client.complete(
@@ -125,6 +204,7 @@ def draft_document(*, raw, manifest, context, load_asset, accounting, heartbeat=
             schema=output_schema({"image", "graph", "equation"}), purpose="describe_image",
             prompt_version=prompts.PROCESS_VERSION, **accounting,
         )
+        renumber(result.data)
         validate_document(result.data, assets=manifest)
         if len(result.data["nodes"]) != 1:
             raise ContractError("An asset must produce exactly one node")
@@ -156,6 +236,8 @@ def draft_revision(*, node, comment, context, manifest, load_asset, accounting):
         messages=_messages(prompts.REVISION, {"node": node, "comment": comment, "lecture_context": context}, image),
         schema=output_schema({node["kind"]}), purpose="revise", prompt_version=prompts.REVISION_VERSION, **accounting,
     )
+    renumber(result.data)
+    repair_tables(result.data)
     validate_document(result.data, assets=manifest)
     if len(result.data["nodes"]) != 1:
         raise ContractError("Revision must produce one node")

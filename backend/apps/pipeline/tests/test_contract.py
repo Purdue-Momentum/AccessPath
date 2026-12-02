@@ -104,3 +104,42 @@ class ContractTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# ---- repairing the model's tables (slide decks produce ragged ones) ----
+
+def _table_doc(headers, rows, content="A table."):
+    return {"schema_version": "0.1-proposal", "nodes": [{
+        "id": "n1", "order": 0, "kind": "table", "confidence": 0.8,
+        "source_ref": {"page": None, "asset_id": None, "box": None},
+        "content": content, "extra": {"headers": headers, "rows": rows},
+    }]}
+
+
+def test_repair_promotes_first_row_pads_rows_and_names_blank_headers():
+    from apps.pipeline.contract import validate_document
+    from apps.pipeline.drafting import repair_tables
+
+    doc = repair_tables(_table_doc([], [["n", "", "phi(n)"], ["15", "3x5"], ["21", "3x7", "12", "extra"]]))
+    extra = doc["nodes"][0]["extra"]
+    assert extra["headers"] == ["n", "Column 2", "phi(n)", "Column 4"]
+    assert extra["rows"] == [["15", "3x5", "", ""], ["21", "3x7", "12", "extra"]]
+    validate_document(doc, assets={})
+
+
+def test_repair_keeps_content_as_text_when_nothing_tabular_is_left():
+    from apps.pipeline.contract import validate_document
+    from apps.pipeline.drafting import repair_tables
+
+    doc = repair_tables(_table_doc([], [], content="RSA assumption, stated in words."))
+    node = doc["nodes"][0]
+    assert node["kind"] == "text" and node["extra"] == {"heading_level": None}
+    assert node["content"] == "RSA assumption, stated in words."
+    validate_document(doc, assets={})
+
+
+def test_repair_leaves_valid_tables_untouched():
+    from apps.pipeline.drafting import repair_tables
+
+    doc = _table_doc(["Object", "Mass"], [["A", "2"]])
+    assert repair_tables(copy.deepcopy(doc)) == doc
