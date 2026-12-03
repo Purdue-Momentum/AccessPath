@@ -185,7 +185,8 @@ files → done when. Order of work is in [Order of work](#order-of-work).
   reviewers start there. **Q3 Document health:** if junk/flags exceed a
   threshold, the document shows "needs attention" instead of "ready".
 - **Q4 Tables and headings a student can use (done):** every table has a plain-words
-  description; a row that lost its label is realigned and flagged; math in cells, labels and
+  description of its layout (what the rows and columns hold, never the conclusion; see the
+  2026-12-03 fairness note); a row that lost its label is realigned and flagged; math in cells, labels and
   prose renders as math; wide, short tables are turned to read top to bottom; a slide title
   stuck to its first sentence is split; slide footers copied by the model are dropped; a page
   that ends up with no pieces keeps its text as a piece flagged for review.
@@ -271,6 +272,24 @@ comparison script settles disagreements with numbers.
 ---
 
 ## Change log
+
+### 2026-12-03: Table descriptions describe the layout, not the answer (fairness)
+
+Question from the team: does a table description give the students who get it an advantage?
+The description itself is fair. A sighted student sees a table's layout at a glance, while a
+screen-reader user hears up to 120 numbers one cell at a time, and every student gets the same
+export page. But the v3 prompt asked for "what the table shows for this lecture", which invites
+conclusions. Slide 10 says "We can now verify from the table that x³ is a bijection": the student
+is meant to check that, and a description that says it gives away the answer a sighted student
+has to work out.
+
+Prompt `purdue-process-v4`: `extra.summary` is 1–2 sentences on what each row and column holds,
+its units and its range. It contains no conclusions, patterns, answers or explanations the slide
+doesn't state itself, and no list of the cells. Reviewers still approve every description and
+can cut anything that says too much.
+
+Not re-run yet: the next upload of a deck with tables will show the new descriptions. The
+Lecture 22 v3 drafts keep their old ones until regenerated.
 
 ### 2026-12-03: Q4 (tables, headings, nothing left out) and P1b (what the AI is doing)
 

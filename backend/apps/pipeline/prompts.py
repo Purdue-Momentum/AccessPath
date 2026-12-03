@@ -5,7 +5,7 @@ The instruction and the source data are sent as separate message parts (see
 drafting._messages), so a model can't mistake one for the other (PIPELINE_REWORK.md A2).
 """
 
-PROCESS_VERSION = "purdue-process-v3"  # v3: table summaries and row labels, titles split from text
+PROCESS_VERSION = "purdue-process-v4"  # v4: table summaries describe the layout only
 REVISION_VERSION = "purdue-revise-v2"
 
 # Content-writing rules from backend/docs/accessibility-rules.md ("Writing alt text and long
@@ -20,9 +20,12 @@ ACCESSIBILITY_RUBRIC = """Accessibility rules for what you write:
 - Diagrams (flows, protocols, trees, circuits): name every part and every arrow or message in order, saying
   who sends what to whom.
 - Tables: one fact per cell, units in the header row, the same number of cells in every row.
-  extra.summary explains the table in 1-3 plain sentences for a student who can't see it: what each row and
-  column is, how they relate, and what the table shows for this lecture (not a list of the cells). Name rows
-  and columns by what they hold ("the x^2 values"), not by position ("the second row").
+  extra.summary gives a student who can't see the table the same overview a sighted student gets at a glance,
+  in 1-2 plain sentences: what each row and column holds, its units and its range ("Each row is one trial,
+  1 to 12; the columns give its temperature in °C, pressure in kPa and time in s."). Describe the layout
+  only: no conclusions, patterns, answers or explanations the slide does not state itself (students may be
+  meant to work them out from the table), and no list of the cells. Name rows and columns by what they
+  hold ("the x^2 values"), not by position ("the second row").
 - Equations: standard LaTeX only (no \\SI, \\qty or package-specific commands) so it converts to MathML.
 """
 
