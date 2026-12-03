@@ -265,6 +265,24 @@ comparison script settles disagreements with numbers.
 
 ## Change log
 
+### 2026-12-02: Export fixes found by looking at the first real HTML export
+
+Rendering 22.pdf's draft to HTML showed four problems the scorer didn't catch:
+
+- **"# Recall" headings:** the model kept Markdown `#` marks inside heading pieces. `clean_nodes`
+  now strips them from heading nodes, and the export renderer strips them too (fixes old drafts).
+- **Table caption was the whole table:** our prompt asks for a Markdown copy of each table in
+  `content`, but the renderer used `content` as the caption. The renderer now ignores a `content`
+  that contains `|` and uses `extra.caption` (or none).
+- **Header row repeated as the first row:** the renderer drops a data row identical to the header.
+- **`\times` came out as "x i m e s":** the model wrote `\times` in JSON with a single backslash,
+  which JSON reads as a tab plus "imes" (same for `\frac`, `\beta`, `\rho`). `clean_nodes` now puts
+  the backslash back when a tab/form-feed/backspace/return sits before a letter inside math.
+
+Still left for a reviewer (model content, not code): some slide titles are merged with the first
+sentence ("Summary Today, we will see..."), and Table 1 on slide 8 is missing its "x²" row label.
+Tests: 2 drafting + 2 export tests added; 225 pass.
+
 ### 2026-12-02: A6 done: pages in parallel, 278 s → 101 s; all PDF pages on the vision model
 
 - **Parallel pages (A6):** PDF pages are drafted in up to 6 threads

@@ -95,3 +95,25 @@ def test_real_content_starting_with_no_is_kept():
     nodes = _run(_doc(_n("text", "No efficient algorithm is known for computing e-th roots."),
                       _n("text", "There is no known polynomial-time attack.")))
     assert len(nodes) == 2
+
+
+def test_clean_nodes_strips_markdown_marks_from_headings():
+    from apps.pipeline.drafting import clean_nodes
+    data = {"nodes": [
+        {"kind": "text", "content": "# Recall", "extra": {"heading_level": 1}},
+        {"kind": "text", "content": "# not a heading, keep", "extra": {"heading_level": None}},
+    ]}
+    clean_nodes(data)
+    assert data["nodes"][0]["content"] == "Recall"
+    assert data["nodes"][1]["content"] == "# not a heading, keep"
+
+
+def test_clean_nodes_repairs_latex_eaten_by_json_escapes():
+    from apps.pipeline.drafting import clean_nodes
+    data = {"nodes": [
+        {"kind": "text", "content": "multiply $x \times x^2$ then\tindent", "extra": {}},
+        {"kind": "equation", "content": "\frac{1}{2} \beta", "extra": {}},
+    ]}
+    clean_nodes(data)
+    assert data["nodes"][0]["content"] == "multiply $x \\times x^2$ then\tindent"  # tab outside math kept
+    assert data["nodes"][1]["content"] == "\\frac{1}{2} \\beta"

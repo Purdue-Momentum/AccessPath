@@ -113,6 +113,22 @@ def _html_scripts_to_latex(text):
     return _SUB.sub(r"_{\1}", _SUP.sub(r"^{\1}", text))
 
 
+_HEADING_MARKS = re.compile(r"^\s*#{1,6}\s+")
+# A model that writes "\times" inside a JSON string without doubling the backslash sends a tab
+# followed by "imes" (likewise \frac -> form feed, \beta -> backspace, \rho -> carriage return).
+# Inside math these control characters are never intended, so put the backslash back.
+_JSON_ESCAPES = {"\t": "\\t", "\f": "\\f", "\b": "\\b", "\r": "\\r"}
+_CONTROL_BEFORE_LETTER = re.compile("([\t\f\b\r])(?=[A-Za-z])")
+_INLINE_MATH = re.compile(r"\$[^$]+\$")
+
+
+def _repair_latex_escapes(text, kind=None):
+    fix = lambda s: _CONTROL_BEFORE_LETTER.sub(lambda m: _JSON_ESCAPES[m.group(1)], s)  # noqa: E731
+    if kind == "equation":
+        return fix(text)
+    return _INLINE_MATH.sub(lambda m: fix(m.group(0)), text)
+
+
 def clean_nodes(data, *, drop_junk=True):
     """
     Tidy the model's nodes before validation (PIPELINE_REWORK.md A4, Q1). In place:
@@ -136,7 +152,11 @@ def clean_nodes(data, *, drop_junk=True):
                 is_junk(content) or is_leaked_prompt(content) or is_meta_commentary(content)):
             continue
         if isinstance(content, str):
-            node["content"] = _html_scripts_to_latex(content)
+            node["content"] = _html_scripts_to_latex(_repair_latex_escapes(content, node.get("kind")))
+        if node.get("kind") == "text" and isinstance(node.get("content"), str) \
+                and isinstance(node.get("extra"), dict) and node["extra"].get("heading_level"):
+            # A heading node is the heading text only; the level lives in heading_level.
+            node["content"] = _HEADING_MARKS.sub("", node["content"])
         extra = node.get("extra")
         if node.get("kind") == "table" and isinstance(extra, dict) and isinstance(extra.get("rows"), list):
             extra["headers"] = [_html_scripts_to_latex(h) if isinstance(h, str) else h

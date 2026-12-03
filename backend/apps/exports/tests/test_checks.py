@@ -90,3 +90,18 @@ def test_every_kind_in_pipeline_format_0_1_passes():
                           load_asset=lambda key: png).html
     assert rules(page) == set()
     assert rules(page, "warning") == set()
+
+def test_heading_node_drops_markdown_marks():
+    page = render_lecture(title="Lecture 22", class_label="CS 355",
+                          nodes=[NodeContent("text", "# Recall", {"heading_level": 1})],
+                          load_asset=lambda key: b"").html
+    assert "<h2>Recall</h2>" in page
+    assert "# Recall" not in page
+
+
+def test_table_ignores_markdown_copy_and_repeated_header_row():
+    node = NodeContent("table", "| x | 1 |\n|---|---|\n| x^2 | 1 |",
+                       {"headers": ["x", "1"], "rows": [["x", "1"], ["x^2", "1"]]})
+    page = render_lecture(title="L", class_label="C", nodes=[node], load_asset=lambda key: b"").html
+    assert "| x |" not in page
+    assert page.count("<th") == 3  # x, 1 in the header row and x^2 as row header; repeated row dropped

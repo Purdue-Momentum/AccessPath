@@ -137,7 +137,8 @@ class _LectureRenderer:
         level = node.extra.get("heading_level")
         if isinstance(level, int) and 1 <= level <= 6:
             # Pipeline format 0.1: the whole node is one heading.
-            heading = " ".join(node.content.split())
+            # Models sometimes keep the Markdown marks ("# Recall") in a heading node; drop them.
+            heading = re.sub(r"^#{1,6}\s+", "", " ".join(node.content.split()))
             if not heading:
                 raise ExportError("a heading is empty.")
             tag = f"h{self._heading_level(level)}"
@@ -198,6 +199,12 @@ class _LectureRenderer:
             header = [str(cell) for cell in node.extra["headers"]]
             rows = [[str(cell) for cell in row] for row in node.extra.get("rows") or []]
             caption_text = node.extra.get("caption") or node.content
+            if "|" in caption_text:
+                # The AI pipeline also puts a Markdown copy of the table in content. That is a
+                # duplicate of the cells, not a caption.
+                caption_text = node.extra.get("caption") or ""
+            # The AI sometimes repeats the header row as the first data row.
+            rows = [row for row in rows if [c.strip() for c in row] != [c.strip() for c in header]]
         else:
             # Original format: a Markdown pipe table in content.
             lines = [line for line in node.content.strip().splitlines() if line.strip()]
