@@ -135,3 +135,69 @@ def test_cut_off_vision_reply_falls_back_to_the_text_layer():
                                               load_asset=lambda key: b"\x89PNG fake",
                                               accounting={"klass_id": None, "source_file_id": None})
     assert [n["source_ref"]["page"] for n in document["nodes"]] == [1, 2]
+
+
+# ---- One bad page doesn't fail the file (PIPELINE_REWORK.md A7) ----
+# Seen live: 22.pdf slide 14 came back malformed once (invalid_structured_output) and the
+# whole 14-page document failed although the other 13 pages had succeeded.
+
+def _run_pages(fake):
+    with patch.object(drafting.client, "complete", side_effect=fake):
+        return drafting.draft_document(raw=b"", manifest=_page_manifest(), context="",
+                                       load_asset=lambda key: b"\x89PNG fake",
+                                       accounting={"klass_id": None, "source_file_id": None})
+
+
+def _ok(content):
+    return client.Completion({"schema_version": "0.1-proposal", "nodes": [_node(content)]}, "m")
+
+
+def test_malformed_reply_is_retried_once():
+    calls = {"page": 0}
+
+    def fake(*, purpose, **_):
+        if purpose == "process_page":
+            calls["page"] += 1
+            if calls["page"] == 1:
+                raise client.ProviderError("invalid_structured_output")
+            return _ok("from vision")
+        return _ok("plain page")
+
+    document, _ = _run_pages(fake)
+    assert calls["page"] == 2
+    assert [n["content"] for n in document["nodes"]] == ["plain page", "from vision"]
+
+
+def test_page_that_keeps_failing_falls_back_to_its_text():
+    def fake(*, purpose, messages, **_):
+        if purpose == "process_page":
+            raise client.ProviderError("invalid_structured_output")
+        return _ok("text-layer version")
+
+    document, _ = _run_pages(fake)
+    assert [n["source_ref"]["page"] for n in document["nodes"]] == [1, 2]
+    assert document["nodes"][1]["content"] == "text-layer version"
+
+
+def test_page_that_fails_every_way_becomes_a_flagged_placeholder_and_the_rest_survives():
+    def fake(*, purpose, messages, **_):
+        data = messages[-1]["content"][1]["text"]
+        if purpose == "process_page" or "Honest Challenger" in data:
+            raise client.ProviderError("invalid_structured_output")
+        return _ok("Lecture 22: RSA Assumption")
+
+    document, models = _run_pages(fake)
+    first, placeholder = document["nodes"]
+    assert first["content"] == "Lecture 22: RSA Assumption"
+    assert placeholder["source_ref"]["page"] == 2 and placeholder["confidence"] == 0
+    assert placeholder["content"].startswith("Page 2 couldn't be converted automatically")
+    assert "Honest Challenger" in placeholder["content"]  # the page's text is kept for the reviewer
+    assert models[1] == "none"
+
+
+def test_setup_errors_still_fail_the_whole_file():
+    def fake(**_):
+        raise client.ProviderError("missing_genai_api_key")
+
+    with pytest.raises(client.ProviderError, match="missing_genai_api_key"):
+        _run_pages(fake)

@@ -231,6 +231,33 @@ def normalize_kinds(data, *, allow_code=True):
     return data
 
 
+# ---- One bad page doesn't fail the file (PIPELINE_REWORK.md A7) ----
+
+# Setup problems must fail loudly, never turn into placeholder pages.
+FATAL_PROVIDER_ERRORS = {"missing_genai_api_key", "unsupported_genai_backend"}
+# A malformed reply is usually a one-off: ask again once before giving up on the page.
+RETRY_ONCE_ERRORS = {"invalid_structured_output"}
+
+
+def complete_with_retry(**kwargs):
+    try:
+        return client.complete(**kwargs)
+    except client.ProviderError as exc:
+        if str(exc) not in RETRY_ONCE_ERRORS:
+            raise
+        return client.complete(**kwargs)
+
+
+def unconverted_page(page, text, reason):
+    """A placeholder piece so reviewers see the page needs manual work (confidence 0)."""
+    where = f"Page {page}" if page is not None else "Part of this file"
+    note = f"{where} couldn't be converted automatically ({reason}). Check it against the original."
+    body = f"{note}\n\n{text.strip()}" if text and text.strip() else note
+    return {"id": "n1", "order": 0, "kind": "text", "confidence": 0.0,
+            "source_ref": {"page": page, "asset_id": None, "box": None},
+            "content": body[:20_000], "extra": {"heading_level": None}}
+
+
 def chunks(raw):
     if len(raw) > MAX_MARKDOWN_BYTES:
         raise ContractError("Markdown exceeds processing size limit")
@@ -302,19 +329,23 @@ def draft_document(*, raw, manifest, context, load_asset, accounting, heartbeat=
     def draft_text(page, text, depth=0, instruction=prompts.TEXT, field="markdown", allow_code=True):
         heartbeat()
         try:
-            result = client.complete(
+            result = complete_with_retry(
                 model=model_for("text"), messages=_messages(instruction, {
                     "lecture_context": context, "page": page, field: text,
                 }), schema=output_schema({"text", "code", "equation", "table"}),
                 purpose="process", prompt_version=prompts.PROCESS_VERSION, **accounting,
             )
         except client.ProviderError as exc:
-            # The reply ran out of room (long tables, reasoning models): retry on halves.
-            if str(exc) != "incomplete_generation" or depth >= MAX_SPLIT_DEPTH or len(text) < MIN_SPLIT_CHARS:
+            if str(exc) in FATAL_PROVIDER_ERRORS:
                 raise
-            for half in split_for_retry(text):
-                if half.strip():
-                    draft_text(page, half, depth + 1, instruction, field, allow_code)
+            # The reply ran out of room (long tables, reasoning models): retry on halves.
+            if str(exc) == "incomplete_generation" and depth < MAX_SPLIT_DEPTH and len(text) >= MIN_SPLIT_CHARS:
+                for half in split_for_retry(text):
+                    if half.strip():
+                        draft_text(page, half, depth + 1, instruction, field, allow_code)
+                return
+            # Keep the rest of the document: this part becomes a flagged placeholder.
+            records.append((unconverted_page(page, text, str(exc)), "none"))
             return
         normalize_kinds(result.data, allow_code=allow_code)
         clean_nodes(result.data)
@@ -335,7 +366,7 @@ def draft_document(*, raw, manifest, context, load_asset, accounting, heartbeat=
             return
         heartbeat()
         try:
-            result = client.complete(
+            result = complete_with_retry(
                 model=model_for("image"), messages=_messages(prompts.PAGE, {
                     "lecture_context": context, "page": page, "text_layer": asset["text"],
                 }, image_block(load_asset(asset["key"]), asset["key"])),
@@ -343,10 +374,14 @@ def draft_document(*, raw, manifest, context, load_asset, accounting, heartbeat=
                 purpose="process_page", prompt_version=prompts.PROCESS_VERSION, **accounting,
             )
         except client.ProviderError as exc:
-            # A cut-off vision reply falls back to the text layer rather than failing the file.
-            if str(exc) != "incomplete_generation" or not asset["text"].strip():
+            if str(exc) in FATAL_PROVIDER_ERRORS:
                 raise
-            draft_text(page, asset["text"], instruction=prompts.PAGE_TEXT, field="text", allow_code=allow_code)
+            # The vision model couldn't do this page: fall back to its text layer (draft_text
+            # leaves a flagged placeholder if that fails too) rather than failing the file.
+            if asset["text"].strip():
+                draft_text(page, asset["text"], instruction=prompts.PAGE_TEXT, field="text", allow_code=allow_code)
+            else:
+                records.append((unconverted_page(page, "", str(exc)), "none"))
             return
         normalize_kinds(result.data, allow_code=allow_code)
         clean_nodes(result.data)

@@ -264,6 +264,42 @@ comparison script settles disagreements with numbers.
 
 ## Change log
 
+### 2026-12-02: A7 done: one bad page no longer fails the file; final 22.pdf scores
+
+Found by Ethan's own upload: slide 14's vision reply was malformed once
+(`invalid_structured_output`); the error wasn't retried, so the whole 14-page
+document failed although 13 pages had succeeded. The same slide worked in other runs.
+
+- `drafting.complete_with_retry`: a malformed reply is asked again once.
+- A vision page that still fails falls back to its text layer; if that fails too,
+  the page becomes a placeholder text piece (confidence 0, "Page N couldn't be
+  converted automatically…", plus the page's text) and the rest of the document
+  still goes to review. Setup errors (`missing_genai_api_key`,
+  `unsupported_genai_backend`) still fail the file.
+- Status shows only the latest job per stage, and a file marked done reads
+  "ready", so a re-run after a failure no longer shows "Failed".
+- Ethan's failed upload (`3e24b8ab…`) was re-run on its saved file (no re-upload):
+  the failed run is retryable by re-queueing `process_document`. A Retry button
+  (R4) would do the same from the UI.
+- Tests: retry once, text fallback, placeholder keeps the rest, setup errors
+  still fail; latest-job status.
+
+**Final `22.pdf` run with everything tonight** (document `7c7fee16…`, lecture
+"Lecture 22 (new pipeline v3)", `gemma3:27b` + kind correction + diagram rule):
+
+| Measure | Monday baseline | First new run | **Final** | Target |
+|---|---|---|---|---|
+| Leaked AI instructions | 4 | 0 | **0** | 0 |
+| Junk pieces | 51 | 0 | **0** | 0 |
+| Bad tables | 9 / 11 | 0 / 0 | **0 / 5** | 0 |
+| Pages with a piece | 0 / 14 | 14 / 14 | **14 / 14** | all |
+| Visual pages with a figure or table | 0 / 6 | 3 / 6 | **6 / 6** | all |
+| Slide 5 protocol diagram | missing | graph | **image, described** | |
+| Mean confidence | 0.65 | 0.89 | **0.93** | |
+| AI time | 278 s | 207 s | 278 s (19.8 s/page, sequential) | lower (A6) |
+
+Pieces: 37 text, 5 table, 1 image, 1 equation.
+
 ### 2026-12-02: A3c done, vision model switched to `gemma3:27b`
 
 **Kind correction (A3c), `drafting.normalize_kinds`**, runs before `clean_nodes`:

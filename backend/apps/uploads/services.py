@@ -62,7 +62,11 @@ def get_document_for(user, document_id):
 
 
 def sorted_jobs(source_file):
-    jobs = list(source_file.jobs.all())
+    """The latest job for each stage, in pipeline order (a retried stage shows only its newest try)."""
+    latest = {}
+    for job in sorted(source_file.jobs.all(), key=lambda j: j.created_at):
+        latest[job.stage] = job
+    jobs = list(latest.values())
     return sorted(jobs, key=lambda j: STAGE_ORDER.index(j.stage) if j.stage in STAGE_ORDER else len(STAGE_ORDER))
 
 
@@ -75,11 +79,11 @@ def pipeline_status(source_file):
     """
     if source_file.status == SourceFile.Status.REJECTED:
         return "rejected"
+    if source_file.status == SourceFile.Status.DONE:
+        return "ready"  # the AI stage marks the file done; also covers files with no job rows (seed_demo)
     jobs = sorted_jobs(source_file)
     if source_file.status == SourceFile.Status.FAILED or any(j.status == ProcessingJob.Status.FAILED for j in jobs):
         return "failed"
-    if source_file.status == SourceFile.Status.DONE:
-        return "ready"  # the AI stage marks the file done; also covers files with no job rows (seed_demo)
     by_stage = {j.stage: j.status for j in jobs}
     if all(by_stage.get(stage) == ProcessingJob.Status.SUCCEEDED for stage in STAGE_ORDER):
         return "ready"

@@ -301,3 +301,15 @@ def test_original_safe_types_still_open_inline(api, world, detected):
     assert res["Content-Disposition"].startswith("inline;")
     assert "script-src" not in res["Content-Security-Policy"]  # default-src 'none' covers scripts
     assert "default-src 'none'" in res["Content-Security-Policy"]
+
+
+@pytest.mark.django_db
+def test_retried_stage_shows_only_its_latest_attempt(api, world):
+    sf = world["upload"](stages=(S.SUCCEEDED, S.SUCCEEDED, S.FAILED))
+    ProcessingJob.objects.create(source_file=sf, stage=ProcessingJob.Stage.PROCESS, status=S.SUCCEEDED)
+    sf.status = SourceFile.Status.DONE
+    sf.save()
+    login(api, world["ta"])
+    body = api.get(f"/api/v1/documents/{sf.id}/status").json()
+    assert body["pipeline_status"] == "ready" and body["done"] is True
+    assert [j["status"] for j in body["jobs"]] == ["succeeded", "succeeded", "succeeded"]
