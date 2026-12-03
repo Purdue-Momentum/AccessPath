@@ -238,6 +238,7 @@ nothing; deployment (real S3 bucket, production server, S3 settings).
 | Tonight | T1 (+ `22.pdf` in T2) | Measure before changing the pipeline, so every later step is judged on numbers. |
 | Tonight | C1, C2, A1, A2, A3, A3b, A4, Q1 | The core fix for PDFs, with the accessibility rules in the prompt. |
 | Tonight, if time | R1, P1 | Makes the result reviewable and the wait visible. |
+| Done tonight (pulled forward) | A6, A7 | Parallel pages; one bad page doesn't fail the file. |
 | Next session | A6, A7, A8, A9, Q1b, Q2, Q3, R2, R3, R4, C3, C4, C5, rest of T2, T3 | Robustness, PowerPoint/Word visuals, review speed. |
 | Before any deployment | S3, S4, S5, L deployment items | Only matter once it's online. |
 | Ongoing | D1–D4 | |
@@ -263,6 +264,28 @@ comparison script settles disagreements with numbers.
 ---
 
 ## Change log
+
+### 2026-12-02: A6 done: pages in parallel, 278 s → 101 s; all PDF pages on the vision model
+
+- **Parallel pages (A6):** PDF pages are drafted in up to 6 threads
+  (`drafting.PAGE_CONCURRENCY`); the client still starts at most one request per
+  3.2 s (`wait_for_slot`), so ~6 replies are in flight instead of 1. Pieces are
+  collected per page and joined in page order. Test proves overlap and order.
+- **All PDF pages go to `gemma3:27b`**, plain ones included. Seen live: the text
+  model (`gpt-oss:120b`, a reasoning model) cut off even one-line title slides
+  (`incomplete_generation`), which A7 then turned into placeholders. The text
+  model is now only the fallback for PDFs (and still does Word/PowerPoint text).
+- **More checkable corrections:** a one-column "table" (a title or paragraph in a
+  cell) becomes text; commentary about the page ("This page contains no code.",
+  "There are no tables") is dropped. Tests use the exact pieces from the run.
+
+**`22.pdf`, final** (document `1f48b0ea…`, lecture "Lecture 22 (final)"):
+44 pieces (38 text, 5 table, 1 image); 0 leaked, 0 junk, 0/5 bad tables,
+14/14 pages, 6/6 visual pages, 0 placeholders, 14/14 AI calls succeeded first
+try; **AI time 100.8 s (7.2 s/page), down from 278 s.**
+
+Note: `gemma3:27b` reports confidence 1.0 for everything, so model confidence
+is not a useful review signal; Q1b/Q2 flags should come from rule checks.
 
 ### 2026-12-02: A7 done: one bad page no longer fails the file; final 22.pdf scores
 

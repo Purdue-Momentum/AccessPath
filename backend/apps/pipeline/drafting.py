@@ -5,10 +5,12 @@ import copy
 import json
 import mimetypes
 import re
+import threading
+from concurrent.futures import ThreadPoolExecutor
 
 from . import client, prompts
 from .contract import SCHEMA, ContractError, validate_document
-from .quality import is_junk, is_leaked_prompt
+from .quality import is_junk, is_leaked_prompt, is_meta_commentary
 from .router import model_for
 
 MAX_MARKDOWN_BYTES = 2_000_000
@@ -16,6 +18,9 @@ CHUNK_CHARS = 8000
 MAX_CHUNKS = 100
 MAX_ASSETS = 300  # PDFs now have one asset per page
 MAX_PAGE_TEXT = 20_000
+# Pages drafted at once. The client still starts at most one request per 3.2 s (wait_for_slot);
+# with ~20 s per reply this keeps ~6 in flight instead of 1 (PIPELINE_REWORK.md A6).
+PAGE_CONCURRENCY = 6
 
 
 def scoped_key(key, class_id):
@@ -127,7 +132,8 @@ def clean_nodes(data, *, drop_junk=True):
             kept.append(node)
             continue
         content = node.get("content")
-        if drop_junk and isinstance(content, str) and (is_junk(content) or is_leaked_prompt(content)):
+        if drop_junk and isinstance(content, str) and (
+                is_junk(content) or is_leaked_prompt(content) or is_meta_commentary(content)):
             continue
         if isinstance(content, str):
             node["content"] = _html_scripts_to_latex(content)
@@ -202,6 +208,13 @@ def normalize_kinds(data, *, allow_code=True):
         return data
     for node in nodes:
         if not isinstance(node, dict) or not isinstance(node.get("content"), str):
+            continue
+        extra = node.get("extra") if isinstance(node.get("extra"), dict) else {}
+        if node.get("kind") == "table" and isinstance(extra.get("headers"), list) and len(extra["headers"]) == 1:
+            # A one-column "table" is a title or paragraph in a box, never a data grid.
+            if not node["content"].strip() and extra["headers"]:
+                node["content"] = str(extra["headers"][0])
+            _as_text(node)
             continue
         if node.get("kind") == "code":
             language = str((node.get("extra") or {}).get("language", "")).strip().lower()
@@ -325,6 +338,10 @@ def _messages(instruction, data, image=None):
 
 def draft_document(*, raw, manifest, context, load_asset, accounting, heartbeat=lambda: None):
     records = []
+    local = threading.local()  # each page worker collects into its own list
+
+    def sink():
+        return getattr(local, "out", records)
 
     def draft_text(page, text, depth=0, instruction=prompts.TEXT, field="markdown", allow_code=True):
         heartbeat()
@@ -345,7 +362,7 @@ def draft_document(*, raw, manifest, context, load_asset, accounting, heartbeat=
                         draft_text(page, half, depth + 1, instruction, field, allow_code)
                 return
             # Keep the rest of the document: this part becomes a flagged placeholder.
-            records.append((unconverted_page(page, text, str(exc)), "none"))
+            sink().append((unconverted_page(page, text, str(exc)), "none"))
             return
         normalize_kinds(result.data, allow_code=allow_code)
         clean_nodes(result.data)
@@ -354,16 +371,15 @@ def draft_document(*, raw, manifest, context, load_asset, accounting, heartbeat=
             # Page provenance is supplied by the adapter, not guessed by the model.
             node["source_ref"] = {"page": page, "asset_id": None, "box": None}
         validate_document(result.data, assets={})
-        records.extend((node, result.model) for node in result.data["nodes"])
+        sink().extend((node, result.model) for node in result.data["nodes"])
 
     def draft_page(asset_id, asset):
-        """One PDF page: picture + text hint to the vision model; plain pages to the text model (A1)."""
+        """One PDF page: picture + text hint to the vision model; the text model only as fallback (A1, A7)."""
         page = asset["source_ref"]["page"]
         allow_code = asset.get("monospace", True)  # no fixed-width font on the page -> no code
-        if not asset["visual"]:
-            if asset["text"].strip():
-                draft_text(page, asset["text"], instruction=prompts.PAGE_TEXT, field="text", allow_code=allow_code)
-            return
+        # Every PDF page goes to the vision model, plain ones included: gemma3 handled every page
+        # type in our tests, while the text model (gpt-oss, a reasoning model) intermittently
+        # cut off even one-line title pages. The text model is now only the fallback.
         heartbeat()
         try:
             result = complete_with_retry(
@@ -381,7 +397,7 @@ def draft_document(*, raw, manifest, context, load_asset, accounting, heartbeat=
             if asset["text"].strip():
                 draft_text(page, asset["text"], instruction=prompts.PAGE_TEXT, field="text", allow_code=allow_code)
             else:
-                records.append((unconverted_page(page, "", str(exc)), "none"))
+                sink().append((unconverted_page(page, "", str(exc)), "none"))
             return
         normalize_kinds(result.data, allow_code=allow_code)
         clean_nodes(result.data)
@@ -391,13 +407,24 @@ def draft_document(*, raw, manifest, context, load_asset, accounting, heartbeat=
             figure = isinstance(node, dict) and node.get("kind") in {"image", "graph"}
             node["source_ref"] = {"page": page, "asset_id": asset_id if figure else None, "box": None}
         validate_document(result.data, assets=manifest)
-        records.extend((node, result.model) for node in result.data["nodes"])
+        sink().extend((node, result.model) for node in result.data["nodes"])
 
     pages = sorted(((aid, a) for aid, a in manifest.items() if a["kind"] == "page"),
                    key=lambda item: item[1]["source_ref"]["page"])
     if pages:
-        for asset_id, asset in pages:
-            draft_page(asset_id, asset)
+        def run_page(item):
+            local.out = []
+            try:
+                draft_page(*item)
+                return local.out
+            finally:
+                from django.db import connection
+                connection.close()  # each worker thread has its own database connection
+
+        with ThreadPoolExecutor(max_workers=min(PAGE_CONCURRENCY, len(pages))) as pool:
+            # map() keeps page order, so pieces come back in reading order.
+            for page_records in pool.map(run_page, pages):
+                records.extend(page_records)
     else:
         for page, text in chunks(raw):
             draft_text(page, text)

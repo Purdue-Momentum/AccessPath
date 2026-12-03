@@ -70,7 +70,28 @@ def test_a_single_row_alone_is_left_as_text():
 
 
 def test_html_superscripts_become_latex():
-    nodes = _run(_doc(_n("table", "| a |\n|---|\n| x<sup>e</sup> |",
-                         {"headers": ["z = (y == x<sup>e</sup>)"], "rows": [["x<sub>1</sub>"]]})))
-    assert nodes[0]["extra"] == {"headers": ["z = (y == x^{e})"], "rows": [["x_{1}"]]}
+    nodes = _run(_doc(_n("table", "| a | b |\n|---|---|\n| x<sup>e</sup> | 1 |",
+                         {"headers": ["z = (y == x<sup>e</sup>)", "b"], "rows": [["x<sub>1</sub>", "1"]]})))
+    assert nodes[0]["extra"] == {"headers": ["z = (y == x^{e})", "b"], "rows": [["x_{1}", "1"]]}
     assert "<sup>" not in nodes[0]["content"]
+
+
+def test_slide_2_one_column_tables_become_text():
+    para = "Earlier, we have seen how to generate a random n-bit prime number."
+    nodes = _run(_doc(_n("table", "Recall", {"headers": ["Recall"], "rows": [["Recall"]]}),
+                      _n("table", para, {"headers": [para], "rows": [[para]]})))
+    assert [(n["kind"], n["content"]) for n in nodes] == [("text", "Recall"), ("text", para)]
+
+
+def test_slide_6_commentary_about_missing_content_is_dropped():
+    filler = ["This page contains no code.", "This page contains no tables.",
+              "This page contains no images or graphs.", "This page contains no additional content types.",
+              "There are no equations on this slide.", "No figures."]
+    nodes = _run(_doc(_n("text", "We shall use $p = 3$ and $q = 11$"), *[_n("text", f) for f in filler]))
+    assert [n["content"] for n in nodes] == ["We shall use $p = 3$ and $q = 11$"]
+
+
+def test_real_content_starting_with_no_is_kept():
+    nodes = _run(_doc(_n("text", "No efficient algorithm is known for computing e-th roots."),
+                      _n("text", "There is no known polynomial-time attack.")))
+    assert len(nodes) == 2

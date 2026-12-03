@@ -5,6 +5,7 @@ Seen on a real 14-page slide deck: ragged tables, duplicate node ids within a
 chunk, and replies cut off at the token limit ("incomplete_generation").
 """
 
+import json
 from unittest.mock import patch
 
 import pytest
@@ -94,7 +95,7 @@ def test_pdf_pages_go_to_vision_with_the_picture_and_get_page_numbers():
         parts = messages[-1]["content"]
         calls.append({"purpose": purpose, "has_image": any(p.get("type") == "image_url" for p in parts),
                       "instruction": parts[0]["text"], "data": parts[1]["text"]})
-        if purpose == "process_page":
+        if purpose == "process_page" and "Honest Challenger" in parts[1]["text"]:
             nodes = [_node("RSA Assumption II"),
                      {"id": "n2", "order": 1, "kind": "graph", "confidence": 0.9,
                       "source_ref": {"page": None, "asset_id": None, "box": None},
@@ -111,8 +112,8 @@ def test_pdf_pages_go_to_vision_with_the_picture_and_get_page_numbers():
                                               load_asset=lambda key: b"\x89PNG fake",
                                               accounting={"klass_id": None, "source_file_id": None})
 
-    assert [c["purpose"] for c in calls] == ["process", "process_page"]
-    assert calls[1]["has_image"] and not calls[0]["has_image"]
+    assert [c["purpose"] for c in calls] == ["process_page", "process_page"]  # plain pages too
+    assert calls[0]["has_image"] and calls[1]["has_image"]
     assert calls[1]["data"].startswith("SOURCE DATA") and "text_layer" in calls[1]["data"]
     assert "Honest Challenger" not in calls[1]["instruction"]  # slide text only in the data part
     assert "Honest Challenger" in calls[1]["data"]
@@ -153,19 +154,23 @@ def _ok(content):
 
 
 def test_malformed_reply_is_retried_once():
-    calls = {"page": 0}
+    import threading
 
-    def fake(*, purpose, **_):
-        if purpose == "process_page":
-            calls["page"] += 1
-            if calls["page"] == 1:
-                raise client.ProviderError("invalid_structured_output")
-            return _ok("from vision")
-        return _ok("plain page")
+    lock = threading.Lock()
+    calls = {"n": 0}
+
+    def fake(*, purpose, messages, **_):
+        with lock:
+            calls["n"] += 1
+            first = calls["n"] == 1
+        if first:
+            raise client.ProviderError("invalid_structured_output")
+        page = json.loads(messages[-1]["content"][1]["text"].split("\n", 1)[1])["page"]
+        return _ok(f"page {page}")
 
     document, _ = _run_pages(fake)
-    assert calls["page"] == 2
-    assert [n["content"] for n in document["nodes"]] == ["plain page", "from vision"]
+    assert calls["n"] == 3  # two pages + one retry
+    assert [n["content"] for n in document["nodes"]] == ["page 1", "page 2"]
 
 
 def test_page_that_keeps_failing_falls_back_to_its_text():
@@ -201,3 +206,37 @@ def test_setup_errors_still_fail_the_whole_file():
 
     with pytest.raises(client.ProviderError, match="missing_genai_api_key"):
         _run_pages(fake)
+
+
+# ---- Pages drafted in parallel, still in reading order (PIPELINE_REWORK.md A6) ----
+
+def test_pages_run_in_parallel_and_keep_page_order():
+    import threading
+    import time
+
+    pages = [{"key": f"classes/c/pages/{i}/page-{i}.png", "kind": "page", "page": i,
+              "box": [0.0, 0.0, 10.0, 10.0], "text": f"slide {i}", "visual": True} for i in range(1, 7)]
+    manifest = drafting.asset_manifest(pages, "c")
+    in_flight = {"now": 0, "max": 0}
+    lock = threading.Lock()
+
+    def fake(*, messages, **_):
+        page = json.loads(messages[-1]["content"][1]["text"].split("\n", 1)[1])["page"]
+        with lock:
+            in_flight["now"] += 1
+            in_flight["max"] = max(in_flight["max"], in_flight["now"])
+        time.sleep(0.05 * (7 - page))  # later pages finish first
+        with lock:
+            in_flight["now"] -= 1
+        return client.Completion({"schema_version": "0.1-proposal", "nodes": [_node(f"page {page}")]}, "m")
+
+    started = time.monotonic()
+    with patch.object(drafting.client, "complete", side_effect=fake):
+        document, _ = drafting.draft_document(raw=b"", manifest=manifest, context="",
+                                              load_asset=lambda key: b"\x89PNG fake",
+                                              accounting={"klass_id": None, "source_file_id": None})
+    elapsed = time.monotonic() - started
+
+    assert [n["content"] for n in document["nodes"]] == [f"page {i}" for i in range(1, 7)]
+    assert in_flight["max"] > 1  # really concurrent
+    assert elapsed < 0.05 * sum(range(1, 7))  # faster than one after another (1.05 s)

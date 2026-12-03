@@ -29,6 +29,21 @@ def is_leaked_prompt(content: str) -> bool:
     return any(m in text for m in _PROMPT_MARKERS) or any(line in text for line in _PROMPT_LINES)
 
 
+_KINDS_WORDS = (r"(code|code blocks?|tables?|images?|graphs?|figures?|diagrams?|equations?|pictures?|charts?"
+                r"|additional content( types)?)")
+_META = re.compile(
+    rf"^(this|the) (page|slide) (contains|has|includes|shows) no\b"
+    rf"|^there (is|are) no {_KINDS_WORDS}\b"
+    rf"|^no {_KINDS_WORDS}\b(on|in|are|is|\.|$)",
+    re.I,
+)
+
+
+def is_meta_commentary(content: str) -> bool:
+    """The model talking about the page ("This page contains no tables.") rather than converting it."""
+    return bool(_META.match((content or "").strip()))
+
+
 def is_junk(content: str) -> bool:
     """Empty, one or two characters, only quote marks, or only table-separator dashes."""
     text = (content or "").strip()
