@@ -122,7 +122,7 @@ class Command(BaseCommand):
             ("bad tables", f"{r['bad_tables']}/{r['tables']}", "should be 0"),
             ("pieces with no page number", r["nodes_without_page"], "should be 0"),
             ("pages with at least one piece", r.get("page_coverage", "n/a"), "should be all"),
-            ("visual pages with a figure/diagram piece", r.get("visual_pages_with_figure", "n/a"), "should be all"),
+            ("visual pages with a figure or table piece", r.get("visual_pages_with_figure", "n/a"), "should be all"),
             ("zero-confidence pieces", r["zero_confidence_nodes"], ""), ("mean confidence", r["mean_confidence"], ""),
             ("seconds (by stage)", r["seconds"], ""),
             ("pieces that would block export", r["export"]["pieces_that_would_block_export"], "should be 0"),

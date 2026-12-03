@@ -49,4 +49,7 @@ def test_score_nodes_counts_and_coverage():
     assert r["nodes_without_page"] == 1
     assert r["page_coverage"] == "2/3"
     assert r["visual_pages_with_figure"] == "1/2"
+    with_table = nodes + [{"kind": "table", "content": "| a |", "extra": {"headers": ["a"], "rows": []},
+                           "confidence": 1, "page": 3}]
+    assert score_nodes(with_table, total_pages=3, visual_pages={2, 3})["visual_pages_with_figure"] == "2/2"
     assert r["equations_convert"] == "1/1"

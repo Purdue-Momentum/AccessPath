@@ -47,7 +47,8 @@ def asset_manifest(assets, class_id):
             text = asset.get("text", "")
             if not isinstance(text, str) or len(text) > MAX_PAGE_TEXT or not isinstance(ref["page"], int):
                 raise ContractError("Invalid page asset")
-            entry.update(text=text, visual=bool(asset.get("visual", True)))
+            entry.update(text=text, visual=bool(asset.get("visual", True)),
+                         monospace=bool(asset.get("monospace", True)))
         manifest[f"a{i}"] = entry
     return manifest
 
@@ -98,6 +99,15 @@ def _table_as_text(node, headers, rows):
     node["confidence"] = min(node.get("confidence") or 0, LOW_CONFIDENCE)
 
 
+_SUP = re.compile(r"<sup>(.*?)</sup>", re.I | re.S)
+_SUB = re.compile(r"<sub>(.*?)</sub>", re.I | re.S)
+
+
+def _html_scripts_to_latex(text):
+    """Models sometimes write x<sup>e</sup>; raw HTML is shown as text, so use LaTeX-style ^{} / _{}."""
+    return _SUB.sub(r"_{\1}", _SUP.sub(r"^{\1}", text))
+
+
 def clean_nodes(data, *, drop_junk=True):
     """
     Tidy the model's nodes before validation (PIPELINE_REWORK.md A4, Q1). In place:
@@ -119,7 +129,14 @@ def clean_nodes(data, *, drop_junk=True):
         content = node.get("content")
         if drop_junk and isinstance(content, str) and (is_junk(content) or is_leaked_prompt(content)):
             continue
+        if isinstance(content, str):
+            node["content"] = _html_scripts_to_latex(content)
         extra = node.get("extra")
+        if node.get("kind") == "table" and isinstance(extra, dict) and isinstance(extra.get("rows"), list):
+            extra["headers"] = [_html_scripts_to_latex(h) if isinstance(h, str) else h
+                                for h in (extra.get("headers") or [])]
+            extra["rows"] = [[_html_scripts_to_latex(c) if isinstance(c, str) else c for c in r]
+                             if isinstance(r, list) else r for r in extra["rows"]]
         if node.get("kind") == "table" and isinstance(extra, dict):
             headers, rows = extra.get("headers"), extra.get("rows")
             if isinstance(headers, list) and isinstance(rows, list) and all(isinstance(r, list) for r in rows):
@@ -135,6 +152,82 @@ def clean_nodes(data, *, drop_junk=True):
                     extra["rows"] = [r + [""] * (len(headers) - len(r)) for r in rows]
         kept.append(node)
     data["nodes"] = kept
+    return data
+
+
+# ---- Correcting the model's piece kinds (PIPELINE_REWORK.md A3c) ----
+
+PROSE_CODE_LANGUAGES = {"", "text", "plain", "plaintext", "markdown", "md", "none", "latex", "math"}
+_PIPE_ROW = re.compile(r"^\s*\|.*\|\s*$")
+_WORD = re.compile(r"(?<![\\a-zA-Z])[a-zA-Z]{3,}")  # words that aren't LaTeX commands like \frac
+
+
+def _as_text(node):
+    node.update(kind="text", extra={"heading_level": None})
+
+
+def _pipe_rows(content):
+    """Rows of a Markdown pipe table, or None if the content isn't one (separator rows dropped)."""
+    lines = [line for line in (content or "").strip().splitlines() if line.strip()]
+    if not lines or not all(_PIPE_ROW.match(line) for line in lines):
+        return None
+    rows = [[cell.strip() for cell in line.strip().strip("|").split("|")] for line in lines]
+    return [r for r in rows if not all(_is_separator(c) or not c for c in r)]
+
+
+def _table_node(template, rows):
+    width = max(len(r) for r in rows)
+    rows = [r + [""] * (width - len(r)) for r in rows]
+    headers, body = rows[0], rows[1:]
+    content = "\n".join(["| " + " | ".join(headers) + " |", "|" + " --- |" * width]
+                         + ["| " + " | ".join(r) + " |" for r in body])
+    node = dict(template)
+    node.update(kind="table", content=content, extra={"headers": headers, "rows": body})
+    return node
+
+
+def normalize_kinds(data, *, allow_code=True):
+    """
+    Fix kinds the model gets wrong in ways a computer can check, in place:
+    - "code" that is prose (language text/markdown/none), or on a page with no fixed-width
+      font, becomes text;
+    - a run of consecutive pieces that are each pipe-table rows is merged into ONE table
+      (models often return a table one row per piece);
+    - a text/code piece that is a whole pipe table becomes a table;
+    - an "equation" that is mostly ordinary words becomes text.
+    Runs before clean_nodes, which then tidies the tables it produced.
+    """
+    nodes = data.get("nodes") if isinstance(data, dict) else None
+    if not isinstance(nodes, list):
+        return data
+    for node in nodes:
+        if not isinstance(node, dict) or not isinstance(node.get("content"), str):
+            continue
+        if node.get("kind") == "code":
+            language = str((node.get("extra") or {}).get("language", "")).strip().lower()
+            if not allow_code or language in PROSE_CODE_LANGUAGES:
+                _as_text(node)
+        elif node.get("kind") == "equation" and len(_WORD.findall(node["content"])) >= 4:
+            _as_text(node)
+    merged, run = [], []
+
+    def flush():
+        if len(run) >= 2 or (run and len(run[0][1]) >= 2):
+            merged.append(_table_node(run[0][0], [row for _, rows in run for row in rows]))
+        else:
+            merged.extend(node for node, _ in run)
+        run.clear()
+
+    for node in nodes:
+        rows = (_pipe_rows(node.get("content")) if isinstance(node, dict)
+                and node.get("kind") in {"text", "code"} else None)
+        if rows:
+            run.append((node, rows))
+            continue
+        flush()
+        merged.append(node)
+    flush()
+    data["nodes"] = merged
     return data
 
 
@@ -206,7 +299,7 @@ def _messages(instruction, data, image=None):
 def draft_document(*, raw, manifest, context, load_asset, accounting, heartbeat=lambda: None):
     records = []
 
-    def draft_text(page, text, depth=0, instruction=prompts.TEXT, field="markdown"):
+    def draft_text(page, text, depth=0, instruction=prompts.TEXT, field="markdown", allow_code=True):
         heartbeat()
         try:
             result = client.complete(
@@ -221,8 +314,9 @@ def draft_document(*, raw, manifest, context, load_asset, accounting, heartbeat=
                 raise
             for half in split_for_retry(text):
                 if half.strip():
-                    draft_text(page, half, depth + 1, instruction, field)
+                    draft_text(page, half, depth + 1, instruction, field, allow_code)
             return
+        normalize_kinds(result.data, allow_code=allow_code)
         clean_nodes(result.data)
         renumber(result.data)
         for node in result.data["nodes"]:
@@ -234,9 +328,10 @@ def draft_document(*, raw, manifest, context, load_asset, accounting, heartbeat=
     def draft_page(asset_id, asset):
         """One PDF page: picture + text hint to the vision model; plain pages to the text model (A1)."""
         page = asset["source_ref"]["page"]
+        allow_code = asset.get("monospace", True)  # no fixed-width font on the page -> no code
         if not asset["visual"]:
             if asset["text"].strip():
-                draft_text(page, asset["text"], instruction=prompts.PAGE_TEXT, field="text")
+                draft_text(page, asset["text"], instruction=prompts.PAGE_TEXT, field="text", allow_code=allow_code)
             return
         heartbeat()
         try:
@@ -251,8 +346,9 @@ def draft_document(*, raw, manifest, context, load_asset, accounting, heartbeat=
             # A cut-off vision reply falls back to the text layer rather than failing the file.
             if str(exc) != "incomplete_generation" or not asset["text"].strip():
                 raise
-            draft_text(page, asset["text"], instruction=prompts.PAGE_TEXT, field="text")
+            draft_text(page, asset["text"], instruction=prompts.PAGE_TEXT, field="text", allow_code=allow_code)
             return
+        normalize_kinds(result.data, allow_code=allow_code)
         clean_nodes(result.data)
         renumber(result.data)
         for node in result.data["nodes"]:

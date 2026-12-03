@@ -264,6 +264,46 @@ comparison script settles disagreements with numbers.
 
 ## Change log
 
+### 2026-12-02: A3c done, vision model switched to `gemma3:27b`
+
+**Kind correction (A3c), `drafting.normalize_kinds`**, runs before `clean_nodes`:
+- "code" becomes text when its language is text/markdown/none, or when the page has
+  no fixed-width font (extract now records `monospace` per page from the PDF's
+  fonts; `22.pdf` has none);
+- consecutive pieces that are each `| … |` rows are merged into one table; a
+  text/code piece that is a whole pipe table becomes a table;
+- an "equation" with ≥ 4 ordinary words becomes text;
+- `<sup>`/`<sub>` HTML from the model becomes `^{}`/`_{}`.
+- 8 tests built from the actual mislabelled pieces of `22.pdf`.
+
+**Model A/B** (same prompt, picture and text; slides 3, 6, 9, 13 of `22.pdf`):
+
+| Model | Slide 3 summary | Slide 6 bullets | Slide 9 table | Slide 13 table | Time |
+|---|---|---|---|---|---|
+| `gemma4:26b-a4b` (was default) | graph ✗ | 8 × image ✗ | network error ✗ | 9 text rows ✗ | 573 s |
+| `qwen3-vl:32b` | ✗ | ✗ | ✗ | ✗ | can't produce our JSON schema |
+| `llama4:latest` | text ✓ | 7 × image ✗ | 14 × code ✗ | 8 × image ✗ | 51 s |
+| **`gemma3:27b`** | **text ✓** | **text ✓** | **1 table 21×4 ✓** | **1 table 21×6 ✓** | 117 s |
+
+Default vision model is now `gemma3:27b` (`.env.example`, `pipeline/configuration.py`,
+`pipeline/RUNNING.md`); local `.env` updated too.
+
+**Diagram rule:** with `gemma3:27b` the slide 5 protocol diagram first came back as a
+two-column table (arrows and direction lost). The page prompt now says a diagram
+with parties, arrows or messages is always one image node whose description names
+every message and its direction. Slide 5 then produced an image piece 4/4 times,
+e.g. "…The challenger sends N, n, e, and y to Adversary A… The adversary responds
+with x…"; slides 9 and 13 still produced real tables.
+
+**`22.pdf` with `gemma3:27b` + kind correction, before the diagram rule** (document
+`b34be3f5…`, lecture "Lecture 22 (new pipeline v2)"): 43 pieces (37 text, 6 table),
+0 leaked, 0 junk, 0 bad tables, 14/14 pages, 0 pieces with no page, mean
+confidence 0.93, 287 s (20.5 s/page, sequential). Text and math are correct LaTeX
+(`\mathbb{Z}^*_N`, `\varphi(N)`); slide 10's theorem box is text, not an image.
+
+Scorer: "visual pages with a figure" now also counts a table piece, since ruled
+tables are what make many slides "visual".
+
 ### 2026-12-02: C1, C2, A1, A2, A3, A3b, A4, Q1: PDFs read from page pictures
 
 What changed:

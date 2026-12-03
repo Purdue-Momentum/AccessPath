@@ -77,7 +77,9 @@ def score_nodes(nodes: list[dict], *, total_pages: int | None = None,
     bad_tables = {i: p for i, n in enumerate(nodes) if n["kind"] == "table" and (p := table_problems(n["extra"]))}
     pages = {n.get("page") for n in nodes}
     known_pages = {p for p in pages if p is not None}
-    figure_pages = {n.get("page") for n in nodes if n["kind"] in {"image", "graph"}}
+    # A "visual" page (lots of vector drawing) is either a diagram or a ruled table; either kind
+    # of piece means its visual content was captured.
+    figure_pages = {n.get("page") for n in nodes if n["kind"] in {"image", "graph", "table"}}
     confidences = [n["confidence"] for n in nodes if n.get("confidence") is not None]
 
     report = {

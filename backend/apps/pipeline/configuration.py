@@ -11,5 +11,6 @@ def option(name, default=None):
 
 def model_for(kind):
     name = "GENAI_VISION_MODEL" if kind in {"image", "graph", "equation"} else "GENAI_TEXT_MODEL"
-    default = "gemma4:26b-a4b" if name == "GENAI_VISION_MODEL" else "gpt-oss:120b"
+    # gemma3:27b labelled every A/B slide correctly; gemma4:26b-a4b did not (PIPELINE_REWORK.md).
+    default = "gemma3:27b" if name == "GENAI_VISION_MODEL" else "gpt-oss:120b"
     return option(name, default)

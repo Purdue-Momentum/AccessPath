@@ -52,7 +52,10 @@ The attached IMAGE of the page is the source of truth for layout, math, tables a
 SOURCE DATA also has the page's raw TEXT LAYER: use it only to get spelling, names and symbols exactly right.
 It is often scrambled (subscripts and superscripts flattened, columns out of order), so never copy its layout.
 Create an image or graph node for every diagram, figure, chart or picture on the page, with a long_description
-that lets a student who can't see it learn the same thing. Do not describe decorative slide frames, logos,
+that lets a student who can't see it learn the same thing. A diagram with arrows, parties or messages (protocols,
+games, flows, state machines, trees) is ALWAYS one image node, never a table: in long_description name each
+party, what each one computes, and every message in order with its direction ("the Challenger sends N, n, e, y
+to the Adversary; the Adversary replies with x"). Do not describe decorative slide frames, logos,
 footers, page numbers or navigation symbols.
 Number local IDs n1, n2, ... and order 0, 1, ... . Use schema_version 0.1-proposal.
 For every node: source_ref page is the supplied page, asset_id null and box null."""

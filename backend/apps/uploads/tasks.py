@@ -320,6 +320,18 @@ def _chrome_lines(pages_lines):
     return {line for line, n in counts.items() if n >= need}
 
 
+MONOSPACE_FONT_HINTS = ("mono", "courier", "consolas", "typewriter", "cmtt", "menlo", "inconsolata", "code")
+
+
+def _has_monospace(page):
+    """True if the page uses a fixed-width font, i.e. it can contain code (PIPELINE_REWORK.md A3c)."""
+    for font in page.get_fonts():
+        name = (font[3] or "").lower()  # basefont name, e.g. "ABCDEF+CMTT10"
+        if any(hint in name for hint in MONOSPACE_FONT_HINTS):
+            return True
+    return False
+
+
 def _is_page_number(line):
     return line.replace("/", "").replace(" ", "").isdigit()
 
@@ -352,6 +364,7 @@ def pdf_page_assets(stream, source_file):
             "box": [0.0, 0.0, float(rect.width), float(rect.height)],
             "text": text,
             "visual": visual,
+            "monospace": _has_monospace(page),
         })
     return assets
 
