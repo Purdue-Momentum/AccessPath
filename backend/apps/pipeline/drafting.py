@@ -6,6 +6,7 @@ import json
 import mimetypes
 import re
 import threading
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 
 from . import client, prompts
@@ -52,8 +53,11 @@ def asset_manifest(assets, class_id):
             text = asset.get("text", "")
             if not isinstance(text, str) or len(text) > MAX_PAGE_TEXT or not isinstance(ref["page"], int):
                 raise ContractError("Invalid page asset")
+            chrome = asset.get("chrome") or []
+            if not isinstance(chrome, list) or not all(isinstance(c, str) for c in chrome):
+                raise ContractError("Invalid page asset")
             entry.update(text=text, visual=bool(asset.get("visual", True)),
-                         monospace=bool(asset.get("monospace", True)))
+                         monospace=bool(asset.get("monospace", True)), chrome=chrome[:50])
         manifest[f"a{i}"] = entry
     return manifest
 
@@ -113,6 +117,27 @@ def _html_scripts_to_latex(text):
     return _SUB.sub(r"_{\1}", _SUP.sub(r"^{\1}", text))
 
 
+# A LaTeX word written without $ ("x^{3}", "Z_{N}^{*}", "\\varphi(N)"): needs both a brace or a
+# command and no spaces, so ordinary words like file_name are left alone.
+_BARE_LATEX_WORD = re.compile(r"(?<![\S$])([(\[]?)([^\s$`]*(?:[\^_]\{|\\[A-Za-z]+)[^\s$`]*?)([.,;:!?)\]]*)(?![^\s$])")
+_MATH_SIGNAL = re.compile(r"[\\^_=+<>{}\d]|[∈∉∗∑∏∫√≤≥≠≈≡→←↔⇒⇔×·±φπθλ]")
+
+
+def _wrap_bare_latex(text):
+    """Put $ around LaTeX the model wrote into prose without delimiters (PIPELINE_REWORK.md Q4).
+    Text already inside $...$ or `code` is left alone."""
+    def wrap(match):
+        before, latex, after = match.groups()
+        while after.startswith(")") and latex.count("(") > latex.count(")"):
+            latex, after = latex + ")", after[1:]  # "\varphi(N)." keeps its own bracket
+        return f"{before}${latex}${after}"
+
+    parts = re.split(r"(\$[^$]+\$|`[^`]*`)", text)
+    for i in range(0, len(parts), 2):
+        parts[i] = _BARE_LATEX_WORD.sub(wrap, parts[i])
+    return "".join(parts)
+
+
 _HEADING_MARKS = re.compile(r"^\s*#{1,6}\s+")
 # A model that writes "\times" inside a JSON string without doubling the backslash sends a tab
 # followed by "imes" (likewise \frac -> form feed, \beta -> backspace, \rho -> carriage return).
@@ -127,6 +152,64 @@ def _repair_latex_escapes(text, kind=None):
     if kind == "equation":
         return fix(text)
     return _INLINE_MATH.sub(lambda m: fix(m.group(0)), text)
+
+
+LOW_CONFIDENCE = 0.3
+_NUMBER = re.compile(r"^[-+]?\d+([.,]\d+)?$")
+
+
+def _missing_row_label(headers, row):
+    """A labelled table ("x | 1 | 2 | ...") whose row is one cell short and starts with a value."""
+    if len(row) != len(headers) - 1 or len(headers) < 3 or not row or _NUMBER.match(headers[0]):
+        return False
+    # The column headings are themselves values ("x | 1 | 2 | 4"), so the first column holds labels.
+    numeric_headings = sum(bool(_NUMBER.match(h)) for h in headers[1:])
+    return numeric_headings >= 0.8 * (len(headers) - 1) and bool(_NUMBER.match(row[0]))
+
+
+def tidy_page_nodes(data, *, text_layer="", chrome=()):
+    """
+    Page-level fixes that need the page's text layer (PIPELINE_REWORK.md Q4), in place:
+    - a heading that runs into the next sentence ("Working Example We add a row ...") is split at
+      the slide title, which is the first line of the text layer;
+    - a text piece that is only slide chrome (a running footer like "RSA Assumption") is dropped.
+    """
+    nodes = data.get("nodes") if isinstance(data, dict) else None
+    if not isinstance(nodes, list):
+        return data
+    first_line = next((line for line in text_layer.splitlines() if line.strip()), "")
+    title = _ROMAN_SUFFIX.sub("", " ".join(first_line.split())).split()
+    chrome_lines = {" ".join(line.split()).lower() for line in chrome}
+    has_heading = any(isinstance(n, dict) and isinstance(n.get("extra"), dict) and n["extra"].get("heading_level")
+                      for n in nodes)
+    kept = []
+    for node in nodes:
+        if not isinstance(node, dict) or node.get("kind") != "text" or not isinstance(node.get("content"), str):
+            kept.append(node)
+            continue
+        words = node["content"].split()
+        if not has_heading and title and [w.lower() for w in words] == [w.lower() for w in title]:
+            # The slide title came back as plain text (or an "equation"): make it the heading.
+            node["extra"] = {**(node.get("extra") or {}), "heading_level": 1}
+            has_heading = True
+            kept.append(node)
+            continue
+        if " ".join(words).lower() in chrome_lines:
+            continue
+        extra = node.get("extra") if isinstance(node.get("extra"), dict) else {}
+        if extra.get("heading_level") and title and len(words) >= len(title) + 3 \
+                and [w.lower() for w in words[:len(title)]] == [w.lower() for w in title]:
+            rest = " ".join(words[len(title):])
+            node["content"] = " ".join(words[:len(title)])
+            kept.append(node)
+            kept.append({**node, "content": rest, "extra": {**extra, "heading_level": None}})
+            continue
+        kept.append(node)
+    data["nodes"] = kept
+    return data
+
+
+_ROMAN_SUFFIX = re.compile(r"\s+[IVXLC]+$")
 
 
 def clean_nodes(data, *, drop_junk=True):
@@ -153,11 +236,25 @@ def clean_nodes(data, *, drop_junk=True):
             continue
         if isinstance(content, str):
             node["content"] = _html_scripts_to_latex(_repair_latex_escapes(content, node.get("kind")))
+            if node.get("kind") == "text":
+                node["content"] = _wrap_bare_latex(node["content"])
         if node.get("kind") == "text" and isinstance(node.get("content"), str) \
                 and isinstance(node.get("extra"), dict) and node["extra"].get("heading_level"):
             # A heading node is the heading text only; the level lives in heading_level.
             node["content"] = _HEADING_MARKS.sub("", node["content"])
         extra = node.get("extra")
+        if isinstance(extra, dict):
+            for key in ("long_description", "summary"):  # inline math in descriptions too
+                if isinstance(extra.get(key), str):
+                    extra[key] = _repair_latex_escapes(extra[key])
+        if node.get("kind") == "table" and isinstance(extra, dict):
+            # The optional plain-words description; a missing one makes the export warn.
+            if "summary" in extra:
+                summary = extra["summary"]
+                if isinstance(summary, str) and summary.split():
+                    extra["summary"] = _wrap_bare_latex(_html_scripts_to_latex(" ".join(summary.split())))
+                else:
+                    del extra["summary"]
         if node.get("kind") == "table" and isinstance(extra, dict) and isinstance(extra.get("rows"), list):
             extra["headers"] = [_html_scripts_to_latex(h) if isinstance(h, str) else h
                                 for h in (extra.get("headers") or [])]
@@ -175,6 +272,12 @@ def clean_nodes(data, *, drop_junk=True):
                 else:
                     extra["headers"] = [h if h and not _is_separator(h) else f"Column {i + 1}"
                                         for i, h in enumerate(headers)]
+                    if any(_missing_row_label(headers, r) for r in rows):
+                        # The model dropped a row's label ("x^2"), so its values sit one column to
+                        # the left. Put them back under the right columns, leave the label blank
+                        # and send the table to review with low confidence.
+                        rows = [[""] + r if _missing_row_label(headers, r) else r for r in rows]
+                        node["confidence"] = min(node.get("confidence") or 0, LOW_CONFIDENCE)
                     extra["rows"] = [r + [""] * (len(headers) - len(r)) for r in rows]
         kept.append(node)
     data["nodes"] = kept
@@ -240,7 +343,10 @@ def normalize_kinds(data, *, allow_code=True):
             language = str((node.get("extra") or {}).get("language", "")).strip().lower()
             if not allow_code or language in PROSE_CODE_LANGUAGES:
                 _as_text(node)
-        elif node.get("kind") == "equation" and len(_WORD.findall(node["content"])) >= 4:
+        elif node.get("kind") == "equation" and (
+                len(_WORD.findall(node["content"])) >= 4
+                or "$" in node["content"]  # prose with inline math, not one displayed formula
+                or not _MATH_SIGNAL.search(node["content"])):  # just words: "Quick Summary"
             _as_text(node)
     merged, run = [], []
 
@@ -279,6 +385,26 @@ def complete_with_retry(**kwargs):
         if str(exc) not in RETRY_ONCE_ERRORS:
             raise
         return client.complete(**kwargs)
+
+
+def page_note(page, nodes):
+    """One Live activity line for a finished page, e.g. "Page 5 done: title, 2 text, 1 table"."""
+    if any(n.get("confidence") == 0 and "couldn't be converted automatically" in n.get("content", "")
+           for n in nodes):
+        return f"Page {page}: the AI couldn't read it, so it is marked for you to check"
+    counts = Counter()
+    for n in nodes:
+        kind = n.get("kind")
+        if kind == "text" and (n.get("extra") or {}).get("heading_level"):
+            counts["title"] += 1
+        else:
+            counts[{"image": "diagram", "graph": "graph"}.get(kind, kind)] += 1
+    names = {"title": ("title", "titles"), "text": ("text", "text"), "table": ("table", "tables"),
+             "equation": ("equation", "equations"), "diagram": ("diagram", "diagrams"),
+             "graph": ("graph", "graphs"), "code": ("code block", "code blocks")}
+    parts = [f"{c} {names.get(k, (k, k))[c != 1]}" if k != "title" or c != 1 else "title"
+             for k, c in counts.items()]
+    return f"Page {page} done: {', '.join(parts)}" if parts else f"Page {page} done: nothing to convert"
 
 
 def unconverted_page(page, text, reason):
@@ -357,21 +483,23 @@ def _messages(instruction, data, image=None):
 
 
 def draft_document(*, raw, manifest, context, load_asset, accounting, heartbeat=lambda: None,
-                   progress=lambda done, total: None):
+                   progress=lambda done, total: None, activity=lambda note: None):
     """
     Draft every node for one document. `progress(done, total)` is called as each unit of AI work
     (a PDF page, a text chunk or an image) finishes, so the upload screen can show real progress
-    (PIPELINE_REWORK.md P1). It may be called from worker threads.
+    (PIPELINE_REWORK.md P1), and `activity(note)` says in words what that unit produced (P1b).
+    Both may be called from worker threads, but never at the same time.
     """
     records = []
     counter = {"done": 0, "total": 0}
     counter_lock = threading.Lock()
 
-    def finished_unit():
+    def finished_unit(note=None):
         with counter_lock:
             counter["done"] += 1
-            done, total = counter["done"], counter["total"]
-        progress(done, total)
+            if note:
+                activity(note)
+            progress(counter["done"], counter["total"])
     local = threading.local()  # each page worker collects into its own list
 
     def sink():
@@ -435,6 +563,7 @@ def draft_document(*, raw, manifest, context, load_asset, accounting, heartbeat=
             return
         normalize_kinds(result.data, allow_code=allow_code)
         clean_nodes(result.data)
+        tidy_page_nodes(result.data, text_layer=asset.get("text", ""), chrome=asset.get("chrome", ()))
         renumber(result.data)
         for node in result.data["nodes"]:
             # Figures found on the page point at the page picture, so review and export can show it.
@@ -448,13 +577,22 @@ def draft_document(*, raw, manifest, context, load_asset, accounting, heartbeat=
     other_assets = [a for a in manifest.values() if a["kind"] != "page"]
     text_chunks = [] if pages else list(chunks(raw))
     counter["total"] = len(pages) + len(text_chunks) + len(other_assets)
+    if pages:
+        activity(f"The AI is reading {len(pages)} page{'s' if len(pages) != 1 else ''}, "
+                 f"{min(PAGE_CONCURRENCY, len(pages))} at a time")
     progress(0, counter["total"])
     if pages:
         def run_page(item):
             local.out = []
             try:
                 draft_page(*item)
-                finished_unit()
+                page = item[1]["source_ref"]["page"]
+                if not local.out and item[1]["text"].strip():
+                    # Never lose a page without saying so: if nothing usable came back for a page
+                    # that has words on it, keep its text as a piece flagged for review.
+                    local.out.append((unconverted_page(page, item[1]["text"], "the AI's reply had nothing usable"),
+                                      "none"))
+                finished_unit(page_note(page, [n for n, _ in local.out]))
                 return local.out
             finally:
                 from django.db import connection
@@ -467,7 +605,7 @@ def draft_document(*, raw, manifest, context, load_asset, accounting, heartbeat=
     else:
         for page, text in text_chunks:
             draft_text(page, text)
-            finished_unit()
+            finished_unit(f"Part {counter['done'] + 1} of {counter['total']} done")
     for asset in other_assets:
         heartbeat()
         result = client.complete(

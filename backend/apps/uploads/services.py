@@ -3,6 +3,8 @@ Read-only helpers for the document endpoints: access checks, overall status,
 and the audit timeline. Nothing here changes data.
 """
 
+from datetime import datetime
+
 from django.db.models import Count, Q
 from django.http import Http404
 from django.utils import timezone
@@ -151,6 +153,18 @@ def audit_events(source_file):
     }]
 
     for job in sorted_jobs(source_file):
+        # Page-by-page notes from the AI stage ("Page 5 done: title, 2 text, 1 table").
+        for note in job.activity or []:
+            events.append({
+                "at": datetime.fromisoformat(note["at"]),
+                "type": "ai_progress",
+                "actor": None,
+                "actor_type": "ai",
+                "role": None,
+                "node_id": None,
+                "version": None,
+                "detail": note["detail"],
+            })
         if job.finished_at is None and job.status != ProcessingJob.Status.FAILED:
             continue
         events.append({

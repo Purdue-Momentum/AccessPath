@@ -55,6 +55,9 @@ class ProcessingJob(BaseModel):
     # screen (PIPELINE_REWORK.md P1). Only the AI stage fills these in.
     progress_done = models.PositiveIntegerField(default=0)
     progress_total = models.PositiveIntegerField(default=0)
+    # What the AI has done so far, oldest first: [{"at": ISO time, "detail": "Page 5 done: ..."}].
+    # Shown in the upload screen's Live activity list (PIPELINE_REWORK.md P1b).
+    activity = models.JSONField(default=list, blank=True)
 
 
 class ParsedDocument(BaseModel):

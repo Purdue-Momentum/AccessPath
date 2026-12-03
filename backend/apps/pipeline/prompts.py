@@ -5,7 +5,7 @@ The instruction and the source data are sent as separate message parts (see
 drafting._messages), so a model can't mistake one for the other (PIPELINE_REWORK.md A2).
 """
 
-PROCESS_VERSION = "purdue-process-v2"  # v2: page images, separate data part, accessibility rubric
+PROCESS_VERSION = "purdue-process-v3"  # v3: table summaries and row labels, titles split from text
 REVISION_VERSION = "purdue-revise-v2"
 
 # Content-writing rules from backend/docs/accessibility-rules.md ("Writing alt text and long
@@ -20,6 +20,9 @@ ACCESSIBILITY_RUBRIC = """Accessibility rules for what you write:
 - Diagrams (flows, protocols, trees, circuits): name every part and every arrow or message in order, saying
   who sends what to whom.
 - Tables: one fact per cell, units in the header row, the same number of cells in every row.
+  extra.summary explains the table in 1-3 plain sentences for a student who can't see it: what each row and
+  column is, how they relate, and what the table shows for this lecture (not a list of the cells). Name rows
+  and columns by what they hold ("the x^2 values"), not by position ("the second row").
 - Equations: standard LaTeX only (no \\SI, \\qty or package-specific commands) so it converts to MathML.
 """
 
@@ -32,10 +35,16 @@ Do not produce audio/video nodes. Keep reading order.
 Node kinds:
 - text: prose, bullet lists (as Markdown lists) and headings. A slide or section title is a text node with
   heading_level 1; sub-headings use 2 or 3. Body text has heading_level null. Inline math uses $...$ LaTeX.
+  A heading node holds ONLY the title (for example "Working Example"); the sentence after it is a separate text
+  node. A labelled box (Claim, Theorem, Definition, Example) is one text node that starts with the label in
+  bold: "**Theorem.** For any ...".
 - equation: one displayed formula as LaTeX, without $ delimiters.
 - table: only a real grid of data. extra.headers is the header row and extra.rows has the same number of cells
-  per row. content is the same table as a Markdown pipe table with a header row. Never use a table for
-  sentences, bullet points or a title.
+  per row. When rows are labelled (a first column such as x, x^2, y = x^e), the first cell of EVERY row is its
+  label: never leave a label out. Math in a cell is LaTeX inside $...$ ($x^{2}$, $y = x^{e}$), with
+  superscripts and subscripts read from the image. extra.summary describes the table (see the rules below).
+  content is the same table as a Markdown pipe table with a header row. Never use a table for sentences,
+  bullet points or a title.
 - code: the code unchanged; extra.language names it.
 - image / graph: content is alt text; extra.long_description is the full explanation. Use graph for plots and
   charts, image for photos, diagrams and figures.

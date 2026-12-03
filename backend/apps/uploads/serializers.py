@@ -110,7 +110,7 @@ class DocumentStatusSerializer(serializers.Serializer):
 class AuditEventSerializer(serializers.Serializer):
     at = serializers.DateTimeField()
     type = serializers.CharField(
-        help_text="uploaded, convert_succeeded / extract_failed / process_succeeded ..., ai_draft, "
+        help_text="uploaded, convert_succeeded / extract_failed / process_succeeded ..., ai_progress, ai_draft, "
         "edited, or a review action: approve, edit, flag, unflag, send_back, regenerate."
     )
     actor = PersonSerializer(allow_null=True)

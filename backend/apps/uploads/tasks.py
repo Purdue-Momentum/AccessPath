@@ -365,6 +365,8 @@ def pdf_page_assets(stream, source_file):
             "text": text,
             "visual": visual,
             "monospace": _has_monospace(page),
+            # Repeated footer/title lines, so the AI step can drop them if the model copies them.
+            "chrome": sorted(chrome),
         })
     return assets
 

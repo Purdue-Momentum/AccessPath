@@ -114,9 +114,10 @@ def test_pdf_pages_go_to_vision_with_the_picture_and_get_page_numbers():
 
     assert [c["purpose"] for c in calls] == ["process_page", "process_page"]  # plain pages too
     assert calls[0]["has_image"] and calls[1]["has_image"]
-    assert calls[1]["data"].startswith("SOURCE DATA") and "text_layer" in calls[1]["data"]
-    assert "Honest Challenger" not in calls[1]["instruction"]  # slide text only in the data part
-    assert "Honest Challenger" in calls[1]["data"]
+    # Pages run in parallel, so page 2's call may come first.
+    page_2 = next(c for c in calls if "Honest Challenger" in c["data"])
+    assert page_2["data"].startswith("SOURCE DATA") and "text_layer" in page_2["data"]
+    assert all("Honest Challenger" not in c["instruction"] for c in calls)  # slide text only in the data part
     nodes = document["nodes"]
     assert [n["source_ref"]["page"] for n in nodes] == [1, 2, 2]
     graph = nodes[2]
@@ -277,3 +278,116 @@ def test_progress_counts_text_chunks_when_there_are_no_pages():
                                 progress=lambda d, t: calls.append((d, t)))
 
     assert calls[0][0] == 0 and calls[-1][0] == calls[-1][1] == calls[0][1] >= 1
+
+
+def test_each_finished_page_is_described_in_the_activity_list():
+    pages = [{"key": f"classes/c/pages/{i}/page-{i}.png", "kind": "page", "page": i,
+              "box": [0.0, 0.0, 10.0, 10.0], "text": f"slide {i}", "visual": True} for i in range(1, 3)]
+    manifest = drafting.asset_manifest(pages, "c")
+    notes = []
+
+    def fake(*, messages, **_):
+        title = {**_node("Recall"), "extra": {"heading_level": 1}}
+        return client.Completion({"schema_version": "0.1-proposal", "nodes": [title, _node("Some slide text")]}, "m")
+
+    with patch.object(drafting.client, "complete", side_effect=fake):
+        drafting.draft_document(raw=b"", manifest=manifest, context="", load_asset=lambda key: b"\x89PNG fake",
+                                accounting={"klass_id": None, "source_file_id": None}, activity=notes.append)
+
+    assert notes[0] == "The AI is reading 2 pages, 2 at a time"
+    assert sorted(notes[1:]) == ["Page 1 done: title, 1 text", "Page 2 done: title, 1 text"]
+
+
+def test_page_note_names_what_was_found_and_flags_unreadable_pages():
+    nodes = [{"kind": "text", "extra": {"heading_level": 1}}, {"kind": "text", "extra": {}},
+             {"kind": "table"}, {"kind": "table"}, {"kind": "image"}]
+    assert drafting.page_note(5, nodes) == "Page 5 done: title, 1 text, 2 tables, 1 diagram"
+    placeholder = drafting.unconverted_page(7, "", "timeout")
+    assert drafting.page_note(7, [placeholder]) == "Page 7: the AI couldn't read it, so it is marked for you to check"
+
+
+def test_heading_run_into_the_next_sentence_is_split_at_the_slide_title():
+    data = {"nodes": [{"kind": "text", "content": "Working Example We add a row that computes $y$.",
+                       "extra": {"heading_level": 1}, "confidence": 0.9}]}
+    drafting.tidy_page_nodes(data, text_layer="Working Example        IV\nWe add a row that computes y")
+    assert [(n["content"], n["extra"]["heading_level"]) for n in data["nodes"]] == [
+        ("Working Example", 1), ("We add a row that computes $y$.", None)]
+
+
+def test_a_heading_that_is_only_the_title_is_left_alone():
+    data = {"nodes": [{"kind": "text", "content": "Working Example", "extra": {"heading_level": 1}}]}
+    drafting.tidy_page_nodes(data, text_layer="Working Example IV\nmore")
+    assert [n["content"] for n in data["nodes"]] == ["Working Example"]
+
+
+def test_slide_footer_copied_by_the_model_is_dropped():
+    data = {"nodes": [{"kind": "text", "content": "RSA Assumption", "extra": {"heading_level": None}},
+                      {"kind": "text", "content": "RSA Assumption I", "extra": {"heading_level": 1}}]}
+    drafting.tidy_page_nodes(data, text_layer="RSA Assumption I", chrome=["RSA Assumption"])
+    assert [n["content"] for n in data["nodes"]] == ["RSA Assumption I"]
+
+
+def test_row_missing_its_label_is_realigned_and_sent_to_review():
+    data = {"nodes": [{"kind": "table", "content": "Powers of x", "confidence": 0.95,
+                       "extra": {"headers": ["x", "1", "2", "4"], "rows": [["1", "4", "16"]]}}]}
+    drafting.clean_nodes(data)
+    node = data["nodes"][0]
+    assert node["extra"]["rows"] == [["", "1", "4", "16"]]  # 1² under 1, 2² under 2, 4² under 4
+    assert node["confidence"] <= drafting.LOW_CONFIDENCE
+
+
+def test_latex_written_into_prose_without_dollars_gets_them():
+    data = {"nodes": [{"kind": "text", "confidence": 0.9, "extra": {"heading_level": None},
+                       "content": "We verify that x^{3} is a bijection (as \\varphi(N) is even), not file_name."}]}
+    drafting.clean_nodes(data)
+    assert data["nodes"][0]["content"] == \
+        "We verify that $x^{3}$ is a bijection (as $\\varphi(N)$ is even), not file_name."
+
+
+def test_table_summary_html_superscripts_become_math():
+    data = {"nodes": [{"kind": "table", "content": "Powers", "confidence": 0.9,
+                       "extra": {"headers": ["x", "y"], "rows": [["1", "1"]], "summary": "The x<sup>2</sup> row."}}]}
+    drafting.clean_nodes(data)
+    assert data["nodes"][0]["extra"]["summary"] == "The $x^{2}$ row."
+
+
+def test_word_only_or_prose_equations_become_text():
+    data = {"nodes": [{"kind": "equation", "content": "Quick Summary"},
+                      {"kind": "equation", "content": "it is easy to compute $y^{1/e}$, because $y^d$"},
+                      {"kind": "equation", "content": "e \\cdot d = 1 \\bmod \\varphi(N)"}]}
+    drafting.normalize_kinds(data)
+    assert [n["kind"] for n in data["nodes"]] == ["text", "text", "equation"]
+
+
+def test_slide_title_returned_as_plain_text_becomes_the_heading():
+    data = {"nodes": [{"kind": "text", "content": "Quick Summary", "extra": {"heading_level": None}},
+                      {"kind": "text", "content": "Body", "extra": {"heading_level": None}}]}
+    drafting.tidy_page_nodes(data, text_layer="Quick Summary\nThe function")
+    assert [n["extra"]["heading_level"] for n in data["nodes"]] == [1, None]
+
+
+def test_a_page_whose_pieces_are_all_unusable_is_kept_for_review():
+    pages = [{"key": "classes/c/pages/1/page-1.png", "kind": "page", "page": 1,
+              "box": [0.0, 0.0, 10.0, 10.0], "text": "Quick Summary\nThe function is a bijection", "visual": True}]
+    manifest = drafting.asset_manifest(pages, "c")
+    notes = []
+
+    def fake(*, messages, **_):  # only junk comes back, so cleanup drops every piece
+        return client.Completion({"schema_version": "0.1-proposal", "nodes": [_node("--")]}, "m")
+
+    with patch.object(drafting.client, "complete", side_effect=fake):
+        document, _ = drafting.draft_document(raw=b"", manifest=manifest, context="", load_asset=lambda key: b"\x89PNG",
+                                              accounting={"klass_id": None, "source_file_id": None},
+                                              activity=notes.append)
+
+    [node] = document["nodes"]
+    assert node["confidence"] == 0 and "The function is a bijection" in node["content"]
+    assert notes[-1] == "Page 1: the AI couldn't read it, so it is marked for you to check"
+
+
+def test_latex_eaten_by_json_is_repaired_in_long_descriptions():
+    data = {"nodes": [{"kind": "image", "content": "RSA game", "confidence": 0.9,
+                       "source_ref": {"page": 1, "asset_id": None, "box": None},
+                       "extra": {"long_description": "It computes $N = p \times q$."}}]}
+    drafting.clean_nodes(data)
+    assert data["nodes"][0]["extra"]["long_description"] == "It computes $N = p \\times q$."

@@ -1196,8 +1196,8 @@ components:
         type:
           type: string
           description: 'uploaded, convert_succeeded / extract_failed / process_succeeded
-            ..., ai_draft, edited, or a review action: approve, edit, flag, unflag,
-            send_back, regenerate.'
+            ..., ai_progress, ai_draft, edited, or a review action: approve, edit,
+            flag, unflag, send_back, regenerate.'
         actor:
           allOf:
           - $ref: '#/components/schemas/Person'

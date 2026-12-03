@@ -184,6 +184,11 @@ files → done when. Order of work is in [Order of work](#order-of-work).
   and publishing never fails on a rule a reviewer wasn't told about. **Q2 Auto-flag** low-confidence nodes (e.g. < 0.4) with the reason so
   reviewers start there. **Q3 Document health:** if junk/flags exceed a
   threshold, the document shows "needs attention" instead of "ready".
+- **Q4 Tables and headings a student can use (done):** every table has a plain-words
+  description; a row that lost its label is realigned and flagged; math in cells, labels and
+  prose renders as math; wide, short tables are turned to read top to bottom; a slide title
+  stuck to its first sentence is split; slide footers copied by the model are dropped; a page
+  that ends up with no pieces keeps its text as a piece flagged for review.
 
 ### R. Review and publishing
 
@@ -203,6 +208,8 @@ files → done when. Order of work is in [Order of work](#order-of-work).
   (convert+extract 10%, AI 90%), "slide 6 of 14 · about 2 min left", per-page
   entries in Live activity. Files: `uploads/models.py` (+migration),
   `pipeline/processing.py`, `uploads/services.py`, `DraftProgress.jsx`.
+- **P1b What the AI is doing (done):** a Live activity line per finished page ("Page 7 done:
+  title, 1 text, 1 table"), plus a start line and a line for any page the AI couldn't read.
 
 ### T. Testing and measurement
 
@@ -264,6 +271,65 @@ comparison script settles disagreements with numbers.
 ---
 
 ## Change log
+
+### 2026-12-03: Q4 (tables, headings, nothing left out) and P1b (what the AI is doing)
+
+Found by comparing the Lecture 22 export with the original slides, slide by slide. Nothing was
+missing, but the tables were hard or impossible to use:
+
+- **"Table 2 read as sentences" only repeated the cells** ("x^{2}. 1: 1; 2: 4; ..."). Tables now
+  have an optional `extra.summary` (schema `nodes.schema.json`, `CONTRACT.md`). The prompt asks for
+  1–3 sentences on what the rows and columns are and what the table shows, naming them by what they
+  hold rather than by position. The export shows it above the table as "About table N:" and links it
+  with `aria-describedby`. A table with no summary gives an export warning.
+- **Table 1 was shifted one column.** The model dropped the "x²" label, and `clean_nodes` padded
+  the row at the end, so every value sat under the wrong number. A row that is one cell short in a
+  labelled table (`x | 1 | 2 | 4 ...`) now has its values put back under the right columns, with
+  the label left blank and confidence set to 0.3 for review. The prompt now says every row starts
+  with its label.
+- **Math in tables showed three different ways:** `x^{2}`, x², or "x2" copied from the flattened
+  text layer. The export now renders LaTeX in cells even without `$`. The prompt asks for `$...$`
+  in cells, with superscripts read from the picture. Raw LaTeX in prose (`x^{3} is a bijection`)
+  and `<sup>` in descriptions also become math (`_wrap_bare_latex`).
+- **21-column tables** scrolled sideways and read 21 cells per row aloud. A table with more than
+  8 columns, at most half as many rows, labelled rows and number column headings is turned at
+  export: one row per x ("x = 2: x² = 4; x⁴ = 16"). The description then notes that the original's
+  rows are shown as columns.
+- **Headings joined to sentences** ("Working Example We add a row ..."). The prompt now says a
+  heading holds only the title, and that labelled boxes start with "**Theorem.**". New
+  `tidy_page_nodes` splits a heading at the slide title (the first line of the page's text layer),
+  turns a plain-text copy of the title into the heading, and drops text pieces that are only slide
+  chrome (page assets now carry their `chrome` lines).
+- **"Quick Summary" read aloud as "Q u i c k S u m m a r y":** an "equation" that is only words,
+  or that contains `$` (prose with inline math), is now text.
+- **A page could vanish:** in one run, slide 14's picture call failed twice, the text model's reply
+  was all filtered out, and the page came back empty without a word. A page with text that ends
+  up with no pieces now keeps its text as a zero-confidence piece for review.
+- **`\times` eaten in descriptions** ("N=pimesq"): the JSON-escape repair now covers
+  `long_description` and `summary`.
+- The contract validator (`contract._check`, `_decode`) now honours a schema's `required` list
+  instead of requiring every property. Only table `summary` is optional, so nothing else changes.
+
+**P1b, progress screen:** P1 (2026-12-02) replaced the jump to 67% with a real page count. Live
+activity now also says what the AI did: "The AI is reading 14 pages, 6 at a time", then
+"Page 7 done: title, 1 text, 1 table" as each page finishes, or "Page 14: the AI couldn't read it,
+so it is marked for you to check". `ProcessingJob.activity` (JSON, migration
+`uploads/0004_processingjob_activity`) holds the lines. `draft_document` takes an
+`activity(note)` callback, and `/documents/<id>/audit` returns the lines as `ai_progress` events.
+
+Prompt version `purdue-process-v3`. Lecture 22 re-run three times:
+- **Run 1:** all 5 tables described and turned, headings split, footers gone. Slide 14's title and
+  sentences came back as equations; that is fixed.
+- **Run 2:** slide 14 empty, the case described above; that is fixed.
+- **Run 3:** 43 pieces, 14/14 pages, 5/5 tables described, 0 junk, 0 export warnings, accessibility
+  check clean, 192 s.
+
+Still for a reviewer: the AI wrote "modulo 32" in one table description (should be 33).
+
+Tests: 16 new ones, covering activity lines, page notes, heading split, footer drop, missing row
+labels, bare LaTeX, word-only equations, title promotion, empty-page placeholder, description
+escapes, table summary, cell math and table turning. One older test was made independent of which
+parallel page answers first. 340 pass.
 
 ### 2026-12-02: P1 (real AI progress) and R1 (slide next to its pieces) done
 
