@@ -70,6 +70,8 @@ def process(parsed_document_id):
             raw=s3.get_bytes(scoped), manifest=manifest, context=source.lecture.ta_context, load_asset=s3.get_bytes,
             accounting={"klass_id": source.klass_id, "source_file_id": source.pk},
             heartbeat=lambda: heartbeat(ProcessingRun, run.pk, token),
+            progress=lambda done, total: ProcessingJob.objects.filter(pk=job.pk).update(
+                progress_done=done, progress_total=total),
         )
         xml = to_xml(draft, context={
             "document": str(document.pk), "lecture": str(source.lecture_id), "source": source.original_name,

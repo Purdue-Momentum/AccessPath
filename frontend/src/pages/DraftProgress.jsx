@@ -74,6 +74,23 @@ function failureExplanation(status) {
 
 const STATUS_WORD = { queued: "Waiting", running: "In progress", succeeded: "Done", failed: "Failed" };
 
+// "about 2 min left" from the backend's rough estimate (PIPELINE_REWORK.md P1).
+function timeLeft(seconds) {
+  if (seconds == null) return "working out time left…";
+  if (seconds < 45) return "less than a minute left";
+  const minutes = Math.round(seconds / 60);
+  return `about ${minutes} min left`;
+}
+
+// What the AI is working through: pages of a PDF (or a PowerPoint converted to one), parts otherwise.
+function aiProgressLine(ai, doc) {
+  if (!ai) return null;
+  const unit = doc?.detected_type === "application/pdf" ? "page" : "part";
+  if (ai.done === 0) return `Starting on ${ai.total} ${unit}${ai.total === 1 ? "" : "s"}…`;
+  // Pages run in parallel and finish out of order, so this is a count, not "page 4".
+  return `${ai.done} of ${ai.total} ${unit}s done · ${timeLeft(ai.seconds_left)}`;
+}
+
 export default function DraftProgress() {
   const { id } = useParams();
   const { classes } = useSession();
@@ -94,6 +111,8 @@ export default function DraftProgress() {
         setEvents(a);
         setError(null);
         if (!s.done) timer = setTimeout(poll, 2000);
+        // The piece count only exists once the AI finishes, so load the document again then.
+        else apiGet(`/documents/${id}`).then((d) => { if (!cancelled) setDoc(d); }).catch(() => {});
       } catch (err) {
         if (cancelled) return;
         setError(err.status === 404 ? "This document doesn't exist or isn't in your courses." : err.message);
@@ -155,7 +174,10 @@ export default function DraftProgress() {
                         {label}
                       </div>
                       <div className="text-xs text-gray-500">
-                        {STATUS_WORD[st]}{job?.finished_at ? ` · ${formatTime(job.finished_at)}` : ""}
+                        {stage === "process" && st === "running" && status.ai
+                          ? aiProgressLine(status.ai, doc)
+                          : STATUS_WORD[st]}
+                        {job?.finished_at ? ` · ${formatTime(job.finished_at)}` : ""}
                         {job?.error ? ` · ${job.error}` : ""}
                       </div>
                     </div>

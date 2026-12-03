@@ -237,7 +237,7 @@ nothing; deployment (real S3 bucket, production server, S3 settings).
 | Tonight, first | S1, S2 | Small, and S1 is serious. |
 | Tonight | T1 (+ `22.pdf` in T2) | Measure before changing the pipeline, so every later step is judged on numbers. |
 | Tonight | C1, C2, A1, A2, A3, A3b, A4, Q1 | The core fix for PDFs, with the accessibility rules in the prompt. |
-| Tonight, if time | R1, P1 | Makes the result reviewable and the wait visible. |
+| Tonight, if time | R1, P1 (done) | Makes the result reviewable and the wait visible. |
 | Done tonight (pulled forward) | A6, A7 | Parallel pages; one bad page doesn't fail the file. |
 | Next session | A6, A7, A8, A9, Q1b, Q2, Q3, R2, R3, R4, C3, C4, C5, rest of T2, T3 | Robustness, PowerPoint/Word visuals, review speed. |
 | Before any deployment | S3, S4, S5, L deployment items | Only matter once it's online. |
@@ -264,6 +264,33 @@ comparison script settles disagreements with numbers.
 ---
 
 ## Change log
+
+### 2026-12-02: P1 (real AI progress) and R1 (slide next to its pieces) done
+
+**P1, progress page:** the bar used to jump to 67% after the 1-second steps and then sit for
+minutes while the AI worked.
+- `ProcessingJob` has two new fields, `progress_done` / `progress_total` (migration
+  `uploads/0003_processingjob_progress`). `draft_document` takes a `progress(done, total)` callback,
+  called as each unit of AI work finishes (a PDF page, a text chunk or an image; pages finish in
+  parallel, so it is thread-safe). `processing.process` writes it to the AI job.
+- `services.progress` weights the bar by how long each stage takes: convert 5%, extract 5%, AI 90%
+  in proportion to pages done. It shows 99% at most until the file is really done.
+- `GET /documents/<id>/status` has a new `ai` field: `{done, total, seconds_left}`, with
+  seconds_left = average time per page so far × pages left (null until the first page is done).
+- The progress page shows "Starting on 14 pages…", then "5 of 14 pages done · about 2 min left".
+  It says "5 of 14" rather than "page 5" because pages finish out of order.
+- Not done: per-page entries in Live activity (the count is enough for now).
+
+**R1, review editor:** reviewers had a whole-PDF viewer on one side and 44 pieces on the other.
+- New endpoint `GET /documents/<id>/pages/<n>` serves the page picture rendered at upload (class
+  members only, PNG, sandboxed, cached privately for an hour).
+- For PDFs, the review editor groups pieces by page; each group shows its slide on the left
+  (stays in view while you scroll its pieces, click for full size) and its pieces on the right.
+  Other files keep the old layout (original file viewer or download link).
+
+Tests: P1 (weighted percent, AI progress and time left, progress callback for pages and for text
+chunks) and R1 (page picture for members, 404 for missing page and other classes). The progress
+tests that expected the old 67%/33% were updated to the new weights.
 
 ### 2026-12-02: Export fixes found by looking at the first real HTML export
 

@@ -20,7 +20,7 @@ class ProcessingJobSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = ProcessingJob
-        fields = ["stage", "label", "status", "error", "started_at", "finished_at"]
+        fields = ["stage", "label", "status", "error", "started_at", "finished_at", "progress_done", "progress_total"]
 
 
 class NodeCountsSerializer(serializers.Serializer):
@@ -89,15 +89,22 @@ class DocumentDetailSerializer(DocumentSerializer):
         return percent
 
 
+class AIProgressSerializer(serializers.Serializer):
+    done = serializers.IntegerField()
+    total = serializers.IntegerField()
+    seconds_left = serializers.IntegerField(allow_null=True, help_text="Rough estimate; null until one is done.")
+
+
 class DocumentStatusSerializer(serializers.Serializer):
     """Small payload for polling while a file is processed."""
 
     id = serializers.UUIDField()
     pipeline_status = serializers.CharField()
-    progress = serializers.IntegerField(help_text="Percent of pipeline stages finished, 0-100.")
+    progress = serializers.IntegerField(help_text="Percent done, 0-100, weighted by how long each stage takes.")
     done = serializers.BooleanField(help_text="True once nothing is left to wait for.")
     error = serializers.CharField(allow_blank=True)
     jobs = ProcessingJobSerializer(many=True)
+    ai = AIProgressSerializer(allow_null=True, help_text="Pages or parts the AI has finished, while it runs.")
 
 
 class AuditEventSerializer(serializers.Serializer):

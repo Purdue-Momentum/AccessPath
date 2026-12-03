@@ -780,6 +780,36 @@ paths:
                 type: string
                 format: binary
           description: ''
+  /api/v1/documents/{document_id}/pages/{page}:
+    get:
+      operationId: v1_documents_pages_retrieve
+      description: |-
+        GET the picture of one page of the original (rendered at upload, PIPELINE_REWORK.md R1), so
+        reviewers can see the slide next to the pieces drafted from it. Members of its class only.
+      parameters:
+      - in: path
+        name: document_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: path
+        name: page
+        schema:
+          type: integer
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            image/png:
+              schema:
+                type: string
+                format: binary
+          description: ''
   /api/v1/documents/{document_id}/status:
     get:
       operationId: v1_documents_status_retrieve
@@ -1110,6 +1140,21 @@ paths:
           description: ''
 components:
   schemas:
+    AIProgress:
+      type: object
+      properties:
+        done:
+          type: integer
+        total:
+          type: integer
+        seconds_left:
+          type: integer
+          nullable: true
+          description: Rough estimate; null until one is done.
+      required:
+      - done
+      - seconds_left
+      - total
     ActionEnum:
       enum:
       - approve
@@ -1409,7 +1454,7 @@ components:
           type: string
         progress:
           type: integer
-          description: Percent of pipeline stages finished, 0-100.
+          description: Percent done, 0-100, weighted by how long each stage takes.
         done:
           type: boolean
           description: True once nothing is left to wait for.
@@ -1419,7 +1464,13 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/ProcessingJob'
+        ai:
+          allOf:
+          - $ref: '#/components/schemas/AIProgress'
+          nullable: true
+          description: Pages or parts the AI has finished, while it runs.
       required:
+      - ai
       - done
       - error
       - id
@@ -1940,6 +1991,14 @@ components:
           type: string
           format: date-time
           nullable: true
+        progress_done:
+          type: integer
+          maximum: 2147483647
+          minimum: 0
+        progress_total:
+          type: integer
+          maximum: 2147483647
+          minimum: 0
       required:
       - label
       - stage

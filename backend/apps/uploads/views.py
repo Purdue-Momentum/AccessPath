@@ -30,7 +30,7 @@ from .serializers import (
     DocumentSerializer,
     DocumentStatusSerializer,
 )
-from .services import audit_events, documents_for_class, get_document_for, pipeline_status, progress
+from .services import ai_progress, audit_events, documents_for_class, get_document_for, pipeline_status, progress
 from .tasks import convert_source_file, extract_source_file
 
 # Originals that may open in the browser. Everything else is forced to download.
@@ -280,6 +280,7 @@ class DocumentStatus(APIView):
             "done": state != "processing",
             "error": source_file.error or (failed_job.error if failed_job else ""),
             "jobs": jobs,
+            "ai": ai_progress(jobs),
         }).data)
 
 
@@ -324,4 +325,28 @@ class DocumentOriginal(APIView):
         # Previewed in an <iframe> on our own pages; still refuses framing by other sites.
         response["X-Frame-Options"] = "SAMEORIGIN"
         response["Content-Security-Policy"] = PDF_CSP if detected == "application/pdf" else SANDBOX_CSP
+        return response
+
+
+class DocumentPageImage(APIView):
+    """
+    GET the picture of one page of the original (rendered at upload, PIPELINE_REWORK.md R1), so
+    reviewers can see the slide next to the pieces drafted from it. Members of its class only.
+    """
+
+    @extend_schema(responses={(200, "image/png"): OpenApiTypes.BINARY})
+    def get(self, request, document_id, page):
+        source_file = get_document_for(request.user, document_id)
+        assets = getattr(getattr(source_file, "parsed", None), "assets", None) or []
+        key = next((a.get("key") for a in assets if a.get("kind") == "page" and a.get("page") == page), None)
+        if not key:
+            return Response({"detail": "This document has no picture of that page."}, status=status.HTTP_404_NOT_FOUND)
+        try:
+            data = get_bytes(key)
+        except MissingObject:
+            return Response({"detail": "The page picture is missing from storage."}, status=status.HTTP_404_NOT_FOUND)
+        response = HttpResponse(data, content_type="image/png")
+        response["X-Content-Type-Options"] = "nosniff"
+        response["Content-Security-Policy"] = SANDBOX_CSP
+        response["Cache-Control"] = "private, max-age=3600"  # pages never change once rendered
         return response

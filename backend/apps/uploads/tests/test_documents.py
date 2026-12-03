@@ -125,7 +125,7 @@ def test_detail_includes_jobs_in_pipeline_order(api, world):
     assert res.status_code == 200
     body = res.json()
     assert [j["stage"] for j in body["jobs"]] == ["convert", "extract", "process"]
-    assert body["progress"] == 67
+    assert body["progress"] == 10  # convert 5% + extract 5%; the AI stage is the other 90%
     assert body["pipeline_status"] == "processing"
 
 
@@ -156,9 +156,9 @@ def test_document_endpoints_logged_out_refused(api, world, path):
     "stages, expected, done, percent",
     [
         ((S.QUEUED, S.QUEUED, None), "processing", False, 0),
-        ((S.SUCCEEDED, S.RUNNING, None), "processing", False, 33),
+        ((S.SUCCEEDED, S.RUNNING, None), "processing", False, 5),
         ((S.SUCCEEDED, S.SUCCEEDED, S.SUCCEEDED), "ready", True, 100),
-        ((S.FAILED, S.SUCCEEDED, None), "failed", True, 33),
+        ((S.FAILED, S.SUCCEEDED, None), "failed", True, 5),
     ],
 )
 def test_status(api, world, stages, expected, done, percent):
@@ -174,6 +174,31 @@ def test_status(api, world, stages, expected, done, percent):
     assert body["progress"] == percent
     if expected == "failed":
         assert body["error"] == "Not a PDF"
+
+
+@pytest.mark.django_db
+def test_status_reports_ai_pages_and_time_left(api, world):
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    sf = world["upload"](stages=(S.SUCCEEDED, S.SUCCEEDED, S.RUNNING))
+    sf.jobs.filter(stage="process").update(progress_done=6, progress_total=14,
+                                           started_at=timezone.now() - timedelta(seconds=60))
+    login(api, world["ta"])
+
+    body = api.get(f"/api/v1/documents/{sf.id}/status").json()
+
+    assert body["progress"] == 49  # 10 + 90 * 6/14
+    assert body["ai"]["done"] == 6 and body["ai"]["total"] == 14
+    assert 75 <= body["ai"]["seconds_left"] <= 85  # 10 s a page so far, 8 pages left
+
+
+@pytest.mark.django_db
+def test_status_has_no_ai_progress_before_the_ai_starts(api, world):
+    sf = world["upload"](stages=(S.SUCCEEDED, S.RUNNING, None))
+    login(api, world["ta"])
+    assert api.get(f"/api/v1/documents/{sf.id}/status").json()["ai"] is None
 
 
 # ---- audit ----
@@ -313,3 +338,24 @@ def test_retried_stage_shows_only_its_latest_attempt(api, world):
     body = api.get(f"/api/v1/documents/{sf.id}/status").json()
     assert body["pipeline_status"] == "ready" and body["done"] is True
     assert [j["status"] for j in body["jobs"]] == ["succeeded", "succeeded", "succeeded"]
+
+
+# ---- page pictures (R1) ----
+
+@pytest.mark.django_db
+def test_page_image_served_to_members_only(api, world):
+    sf = world["upload"]()
+    sf.parsed.assets = [{"key": "classes/x/pages/a/page-2.png", "kind": "page", "page": 2}]
+    sf.parsed.save()
+    with patch("apps.uploads.views.get_bytes", return_value=b"\x89PNG data") as get:
+        login(api, world["ta"])
+        res = api.get(f"/api/v1/documents/{sf.id}/pages/2")
+        missing = api.get(f"/api/v1/documents/{sf.id}/pages/3")
+        login(api, world["outsider"])
+        outsider = api.get(f"/api/v1/documents/{sf.id}/pages/2")
+
+    get.assert_called_once_with("classes/x/pages/a/page-2.png")
+    assert res.status_code == 200 and res.content == b"\x89PNG data"
+    assert res["Content-Type"] == "image/png"
+    assert missing.status_code == 404
+    assert outsider.status_code == 404

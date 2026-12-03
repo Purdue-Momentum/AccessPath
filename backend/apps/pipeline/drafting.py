@@ -356,8 +356,22 @@ def _messages(instruction, data, image=None):
     return [{"role": "system", "content": prompts.SYSTEM}, {"role": "user", "content": content}]
 
 
-def draft_document(*, raw, manifest, context, load_asset, accounting, heartbeat=lambda: None):
+def draft_document(*, raw, manifest, context, load_asset, accounting, heartbeat=lambda: None,
+                   progress=lambda done, total: None):
+    """
+    Draft every node for one document. `progress(done, total)` is called as each unit of AI work
+    (a PDF page, a text chunk or an image) finishes, so the upload screen can show real progress
+    (PIPELINE_REWORK.md P1). It may be called from worker threads.
+    """
     records = []
+    counter = {"done": 0, "total": 0}
+    counter_lock = threading.Lock()
+
+    def finished_unit():
+        with counter_lock:
+            counter["done"] += 1
+            done, total = counter["done"], counter["total"]
+        progress(done, total)
     local = threading.local()  # each page worker collects into its own list
 
     def sink():
@@ -431,11 +445,16 @@ def draft_document(*, raw, manifest, context, load_asset, accounting, heartbeat=
 
     pages = sorted(((aid, a) for aid, a in manifest.items() if a["kind"] == "page"),
                    key=lambda item: item[1]["source_ref"]["page"])
+    other_assets = [a for a in manifest.values() if a["kind"] != "page"]
+    text_chunks = [] if pages else list(chunks(raw))
+    counter["total"] = len(pages) + len(text_chunks) + len(other_assets)
+    progress(0, counter["total"])
     if pages:
         def run_page(item):
             local.out = []
             try:
                 draft_page(*item)
+                finished_unit()
                 return local.out
             finally:
                 from django.db import connection
@@ -446,9 +465,10 @@ def draft_document(*, raw, manifest, context, load_asset, accounting, heartbeat=
             for page_records in pool.map(run_page, pages):
                 records.extend(page_records)
     else:
-        for page, text in chunks(raw):
+        for page, text in text_chunks:
             draft_text(page, text)
-    for asset in (a for a in manifest.values() if a["kind"] != "page"):
+            finished_unit()
+    for asset in other_assets:
         heartbeat()
         result = client.complete(
             model=model_for("image"), messages=_messages(prompts.VISION, {
@@ -464,6 +484,7 @@ def draft_document(*, raw, manifest, context, load_asset, accounting, heartbeat=
         node = result.data["nodes"][0]
         node["source_ref"] = dict(asset["source_ref"])
         records.append((node, result.model))
+        finished_unit()
     if not records:
         raise ContractError("Document produced no reviewable content")
     # Sort by page only when all pages are known; otherwise retain insertion order.

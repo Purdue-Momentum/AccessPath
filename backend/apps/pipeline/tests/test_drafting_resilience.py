@@ -240,3 +240,40 @@ def test_pages_run_in_parallel_and_keep_page_order():
     assert [n["content"] for n in document["nodes"]] == [f"page {i}" for i in range(1, 7)]
     assert in_flight["max"] > 1  # really concurrent
     assert elapsed < 0.05 * sum(range(1, 7))  # faster than one after another (1.05 s)
+
+
+def test_progress_is_reported_per_page():
+    import threading
+
+    pages = [{"key": f"classes/c/pages/{i}/page-{i}.png", "kind": "page", "page": i,
+              "box": [0.0, 0.0, 10.0, 10.0], "text": f"slide {i}", "visual": True} for i in range(1, 5)]
+    manifest = drafting.asset_manifest(pages, "c")
+    calls, lock = [], threading.Lock()
+
+    def report(done, total):
+        with lock:
+            calls.append((done, total))
+
+    def fake(*, messages, **_):
+        return client.Completion({"schema_version": "0.1-proposal", "nodes": [_node("Some slide text")]}, "m")
+
+    with patch.object(drafting.client, "complete", side_effect=fake):
+        drafting.draft_document(raw=b"", manifest=manifest, context="", load_asset=lambda key: b"\x89PNG fake",
+                                accounting={"klass_id": None, "source_file_id": None}, progress=report)
+
+    assert calls[0] == (0, 4)  # the total is known before the first AI call
+    assert sorted(calls[1:]) == [(1, 4), (2, 4), (3, 4), (4, 4)]
+
+
+def test_progress_counts_text_chunks_when_there_are_no_pages():
+    calls = []
+
+    def fake(*, messages, **_):
+        return client.Completion({"schema_version": "0.1-proposal", "nodes": [_node("Some slide text")]}, "m")
+
+    with patch.object(drafting.client, "complete", side_effect=fake):
+        drafting.draft_document(raw=b"# One\n\nSome text.", manifest={}, context="", load_asset=None,
+                                accounting={"klass_id": None, "source_file_id": None},
+                                progress=lambda d, t: calls.append((d, t)))
+
+    assert calls[0][0] == 0 and calls[-1][0] == calls[-1][1] == calls[0][1] >= 1

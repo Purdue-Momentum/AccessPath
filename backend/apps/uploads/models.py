@@ -51,6 +51,10 @@ class ProcessingJob(BaseModel):
     error = models.TextField(blank=True)
     started_at = models.DateTimeField(null=True, blank=True)
     finished_at = models.DateTimeField(null=True, blank=True)
+    # Units of AI work (PDF pages, text chunks, images) finished so far, for the progress
+    # screen (PIPELINE_REWORK.md P1). Only the AI stage fills these in.
+    progress_done = models.PositiveIntegerField(default=0)
+    progress_total = models.PositiveIntegerField(default=0)
 
 
 class ParsedDocument(BaseModel):
