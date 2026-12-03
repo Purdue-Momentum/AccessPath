@@ -338,10 +338,10 @@ def test_row_missing_its_label_is_realigned_and_sent_to_review():
 
 def test_latex_written_into_prose_without_dollars_gets_them():
     data = {"nodes": [{"kind": "text", "confidence": 0.9, "extra": {"heading_level": None},
-                       "content": "We verify that x^{3} is a bijection (as \\varphi(N) is even), not file_name."}]}
+                       "content": "We verify that x^{3} is a bijection (as \\varphi(N) is even), not file_name, x^2."}]}
     drafting.clean_nodes(data)
     assert data["nodes"][0]["content"] == \
-        "We verify that $x^{3}$ is a bijection (as $\\varphi(N)$ is even), not file_name."
+        "We verify that $x^{3}$ is a bijection (as $\\varphi(N)$ is even), not file_name, $x^2$."
 
 
 def test_table_summary_html_superscripts_become_math():

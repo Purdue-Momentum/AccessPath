@@ -117,9 +117,10 @@ def _html_scripts_to_latex(text):
     return _SUB.sub(r"_{\1}", _SUP.sub(r"^{\1}", text))
 
 
-# A LaTeX word written without $ ("x^{3}", "Z_{N}^{*}", "\\varphi(N)"): needs both a brace or a
-# command and no spaces, so ordinary words like file_name are left alone.
-_BARE_LATEX_WORD = re.compile(r"(?<![\S$])([(\[]?)([^\s$`]*(?:[\^_]\{|\\[A-Za-z]+)[^\s$`]*?)([.,;:!?)\]]*)(?![^\s$])")
+# A LaTeX word written without $ ("x^{3}", "x^2", "Z_{N}^{*}", "\\varphi(N)"): needs a brace, a caret
+# or a command and no spaces, so ordinary words like file_name are left alone.
+_BARE_LATEX_WORD = re.compile(
+    r"(?<![\S$])([(\[]?)([^\s$`]*(?:[\^_]\{|\^[A-Za-z0-9]|\\[A-Za-z]+)[^\s$`]*?)([.,;:!?)\]]*)(?![^\s$])")
 _MATH_SIGNAL = re.compile(r"[\\^_=+<>{}\d]|[∈∉∗∑∏∫√≤≥≠≈≡→←↔⇒⇔×·±φπθλ]")
 
 
