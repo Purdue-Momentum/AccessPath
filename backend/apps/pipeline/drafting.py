@@ -13,7 +13,12 @@ from .router import model_for
 MAX_MARKDOWN_BYTES = 2_000_000
 CHUNK_CHARS = 8000
 MAX_CHUNKS = 100
-MAX_ASSETS = 100
+# Upper bound on figures described by the vision step. Image-dense lectures (many diagrams
+# or screenshots) legitimately exceed the old 100, so the cap is higher; beyond it the
+# manifest keeps the first MAX_ASSETS in reading order rather than failing the document
+# (upstream extraction already drops tiny/duplicate decorations). Each kept asset is one
+# throttled vision call, so this also bounds processing time.
+MAX_ASSETS = 300
 
 
 def scoped_key(key, class_id):
@@ -24,8 +29,11 @@ def scoped_key(key, class_id):
 
 
 def asset_manifest(assets, class_id):
-    if not isinstance(assets, list) or len(assets) > MAX_ASSETS:
-        raise ContractError("Invalid asset list or too many assets")
+    if not isinstance(assets, list):
+        raise ContractError("Invalid asset list")
+    # Degrade gracefully instead of failing the whole document: describe the first
+    # MAX_ASSETS figures in reading order. Extraction already filters decorations.
+    assets = assets[:MAX_ASSETS]
     manifest = {}
     for i, asset in enumerate(assets, 1):
         if not isinstance(asset, dict):
@@ -101,6 +109,42 @@ def _messages(instruction, data, image=None):
     return [{"role": "system", "content": prompts.SYSTEM}, {"role": "user", "content": content}]
 
 
+def _sanitize_table_nodes(nodes):
+    """Repair or demote model-produced table nodes so one ragged table does not fail the
+    whole document.
+
+    The contract requires a non-empty header and rows of equal width. Short rows are padded
+    with empty cells (the renderer does the same), over-wide rows are trimmed to the header
+    width. A table with no usable header is demoted to a plain text node that keeps whatever
+    text it had, rather than raising and discarding the entire lecture.
+    """
+    for node in nodes:
+        if node.get("kind") != "table":
+            continue
+        extra = node.get("extra") or {}
+        headers = extra.get("headers") or []
+        rows = extra.get("rows") or []
+        if not headers:
+            # Unsalvageable as a table: keep the content as text instead of failing.
+            node["kind"] = "text"
+            node["extra"] = {"heading_level": None}
+            if not (node.get("content") or "").strip():
+                node["content"] = " ".join(str(c) for row in rows for c in row).strip() or "Table"
+            continue
+        width = len(headers)
+        fixed = []
+        for row in rows:
+            row = list(row)
+            if len(row) < width:
+                row = row + [""] * (width - len(row))
+            elif len(row) > width:
+                row = row[:width]
+            fixed.append(row)
+        extra["headers"] = headers
+        extra["rows"] = fixed
+        node["extra"] = extra
+
+
 def draft_document(*, raw, manifest, context, load_asset, accounting, heartbeat=lambda: None):
     records = []
     for page, text in chunks(raw):
@@ -111,6 +155,7 @@ def draft_document(*, raw, manifest, context, load_asset, accounting, heartbeat=
             }), schema=output_schema({"text", "code", "equation", "table"}),
             purpose="process", prompt_version=prompts.PROCESS_VERSION, **accounting,
         )
+        _sanitize_table_nodes(result.data.get("nodes", []))
         validate_document(result.data, assets={})
         for node in result.data["nodes"]:
             # Page provenance is supplied by the adapter, not guessed by the model.

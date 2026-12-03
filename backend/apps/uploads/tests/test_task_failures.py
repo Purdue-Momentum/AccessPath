@@ -31,7 +31,9 @@ class Unreadable(Exception):
 @pytest.mark.parametrize(
     "task, stage, breaks",
     [
-        (convert_source_file, ProcessingJob.Stage.CONVERT, "apps.uploads.tasks.MarkItDown.convert_stream"),
+        # PDFs convert via PyMuPDF (_pdf_to_text), not MarkItDown; a broken PDF must still
+        # fail the job rather than leave it stuck "running".
+        (convert_source_file, ProcessingJob.Stage.CONVERT, "apps.uploads.tasks._pdf_to_text"),
         (extract_source_file, ProcessingJob.Stage.EXTRACT, "apps.uploads.tasks.parse_pdf"),
     ],
 )
