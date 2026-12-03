@@ -5,18 +5,22 @@ The instruction and the source data are sent as separate message parts (see
 drafting._messages), so a model can't mistake one for the other (PIPELINE_REWORK.md A2).
 """
 
-PROCESS_VERSION = "purdue-process-v4"  # v4: table summaries describe the layout only
-REVISION_VERSION = "purdue-revise-v2"
+PROCESS_VERSION = "purdue-process-v5"  # v5: fairness rule for every description
+REVISION_VERSION = "purdue-revise-v3"  # v3: fairness rule
 
 # Content-writing rules from backend/docs/accessibility-rules.md ("Writing alt text and long
 # descriptions"). Page-level rules (headings, contrast, MathML/table markup) are the export
 # code's job and are deliberately not here (PIPELINE_REWORK.md A3b).
 ACCESSIBILITY_RUBRIC = """Accessibility rules for what you write:
+- Fair: give a student who can't see the picture or table exactly what a sighted student sees, no more. Never
+  add an answer, conclusion, interpretation or explanation that the slide doesn't state itself; students may
+  be meant to work it out from the figure. What is visible (labels, values, shapes, a curve rising) is fine.
 - Alt text (image/graph content): under 150 characters, says what matters for this lecture, and never starts
   with "image of", "picture of" or "graph of".
-- long_description: accurate (nothing the picture doesn't show; numbers and labels match it) and purposeful
-  (why the picture is in this lecture, using the lecture context).
-- Graphs: name the graph type, both axes with units, the range, the trend, key points and the takeaway.
+- long_description: accurate (nothing the picture doesn't show; numbers and labels match it) and focused (use
+  the lecture context to choose which visible parts matter, not to explain them).
+- Graphs: name the graph type, both axes with units, the range, the visible trend and key points. Give a
+  takeaway only if the slide or its caption states it.
 - Diagrams (flows, protocols, trees, circuits): name every part and every arrow or message in order, saying
   who sends what to whom.
 - Tables: one fact per cell, units in the header row, the same number of cells in every row.

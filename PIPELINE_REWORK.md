@@ -273,6 +273,28 @@ comparison script settles disagreements with numbers.
 
 ## Change log
 
+### 2026-12-03: The fairness rule covers every description, not only tables
+
+Images, graphs and diagrams get AI-written alt text and long descriptions too, which a TA and the
+professor edit or approve. So the table rule above applies to them as well. A sighted student
+sees a graph's axes, values and rising curve, but not an explanation of what it proves unless the
+slide gives one.
+
+- New first rule in `prompts.ACCESSIBILITY_RUBRIC` (prompts `purdue-process-v5`,
+  `purdue-revise-v3`). It applies to every piece the AI writes, page drafts and reviewer-requested
+  revisions alike. Give a student who can't see the figure exactly what a sighted student sees, no
+  more: no answers, conclusions, interpretations or explanations the slide doesn't state.
+  Visible things are fine.
+- "Purposeful (why the picture is in this lecture)" is now "focused": the lecture context is used
+  to choose which visible parts to describe, not to explain them.
+- Graphs: the visible trend and key points as before, but a takeaway only if the slide or its
+  caption states it.
+- `backend/docs/accessibility-rules.md` has the same changes, plus rule 7 "Fair" for reviewers,
+  with the slide 10 example.
+
+Equations and code are copied exactly, so this rule doesn't change them. Not re-run yet: the next
+upload uses v5.
+
 ### 2026-12-03: Table descriptions describe the layout, not the answer (fairness)
 
 Question from the team: does a table description give the students who get it an advantage?

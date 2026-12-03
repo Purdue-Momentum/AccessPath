@@ -59,12 +59,21 @@ and `apps/exports/checks.py` checks them on every export.
 This is also the rubric for Engineer C's evaluation set. Score each line 0 (no), 1 (partly) or 2 (yes).
 
 1. Accurate. Says nothing the picture does not show. Numbers and labels match the picture.
-2. Purposeful. Says why the picture is in this lecture, using the lecture's ta_context.
+2. Focused. Describes the parts of the picture that matter for this lecture, using the lecture's
+   ta_context to choose them (not to explain them).
 3. Concise. Alt text is under 150 characters and never starts with "image of" or "picture of".
 4. Complete (graphs). The long description gives the graph type, both axes with units, the range,
-   the trend, the key points and the takeaway.
+   the visible trend and the key points. A takeaway only if the slide or caption states it.
 5. Convertible (equations). The LaTeX converts to MathML with no error and keeps its meaning.
-6. Structured (tables). Has a header row, units in the headers, one fact per cell.
+6. Structured (tables). Has a header row, units in the headers, one fact per cell. The table's
+   description says what the rows and columns hold, their units and range.
+7. Fair. Gives a student who can't see the picture or table what a sighted student sees, and no
+   more: no answer, conclusion, interpretation or explanation the slide doesn't state. A slide
+   that says "verify from the table that x³ is a bijection" leaves that to the student, so the
+   description must not say it. Visible things (labels, values, a rising curve) are fine.
+
+Every description is drafted by the AI and edited or approved by a TA and the professor before
+any student sees it. Reviewers check rule 7 too.
 
 ## How we test
 
