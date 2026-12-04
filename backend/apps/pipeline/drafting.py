@@ -11,7 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from . import client, prompts
 from .contract import SCHEMA, ContractError, validate_document
-from .quality import is_junk, is_leaked_prompt, is_meta_commentary
+from .quality import equation_converts, is_junk, is_leaked_prompt, is_meta_commentary
 from .router import model_for
 
 MAX_MARKDOWN_BYTES = 2_000_000
@@ -140,6 +140,13 @@ def _wrap_bare_latex(text):
 
 
 _HEADING_MARKS = re.compile(r"^\s*#{1,6}\s+")
+_EMPHASIS = re.compile(r"^(\*\*|__|\*|_)(.+)\1$", re.S)
+
+
+def _strip_emphasis(text):
+    """'**Fit a line**' -> 'Fit a line': a heading's look comes from its level, not Markdown bold."""
+    match = _EMPHASIS.match(text.strip())
+    return match.group(2).strip() if match else text
 # A model that writes "\times" inside a JSON string without doubling the backslash sends a tab
 # followed by "imes" (likewise \frac -> form feed, \beta -> backspace, \rho -> carriage return).
 # Inside math these control characters are never intended, so put the backslash back.
@@ -153,6 +160,57 @@ def _repair_latex_escapes(text, kind=None):
     if kind == "equation":
         return fix(text)
     return _INLINE_MATH.sub(lambda m: fix(m.group(0)), text)
+
+
+# Commands models often write without their backslash ("sum_{i=1}^{n}", "min_{θ}"). Without it the
+# math reads as the letters s, u, m. Only applied inside math, never to prose.
+_COMMANDS = ("argmin", "argmax", "sum", "prod", "int", "min", "max", "lim", "log", "ln", "exp", "sin", "cos",
+             "tan", "sqrt", "frac", "infty", "ell", "lambda", "theta", "sigma", "alpha", "beta", "gamma", "delta",
+             "epsilon", "varphi", "phi", "mu", "pi", "cdot", "times", "leq", "geq", "neq", "approx", "hat", "bar",
+             "tilde", "vec", "mathbb", "mathcal")
+_BARE_COMMAND = re.compile(r"(?<![\\A-Za-z])(" + "|".join(_COMMANDS) + r")(?![A-Za-z])")
+_TEXT_GROUP = re.compile(r"\\(?:text|mathrm|operatorname|textbf|textit|mbox)\{[^{}]*\}")
+_OVER = re.compile(r"\{\s*([^{}]+?)\s+\\?over\s+([^{}]+?)\s*\}")  # TeX's {1 over n}
+
+
+def _repair_math_commands(math):
+    """Put back missing backslashes and turn {a over b} into \\frac{a}{b}, inside one piece of math."""
+    groups = []
+    masked = _TEXT_GROUP.sub(lambda m: groups.append(m.group(0)) or f"\x00{len(groups) - 1}\x00", math)
+    masked = _OVER.sub(lambda m: f"\\frac{{{m.group(1)}}}{{{m.group(2)}}}", masked)
+    masked = _BARE_COMMAND.sub(lambda m: {"argmin": r"\arg\min", "argmax": r"\arg\max"}.get(
+        m.group(1), "\\" + m.group(1)), masked)
+    return re.sub("\x00(\\d+)\x00", lambda m: groups[int(m.group(1))], masked)
+
+
+def _repair_math(text, kind=None):
+    if kind == "equation":
+        return _repair_math_commands(text)
+    return _INLINE_MATH.sub(lambda m: _repair_math_commands(m.group(0)), text)
+
+
+# A formula on its own line with no $ ("min_{a,b} 1/n sum_{i=1}^{n} (a + b x_i - y_i)^2"), which the
+# text-only fallback model tends to send as plain text.
+_FORMULA_SIGNAL = re.compile(r"[_^]\{|\\[A-Za-z]+|[_^][A-Za-z0-9(]|[=≤≥≈∑∏∫√]")
+_COMMAND_WORDS = set(_COMMANDS) | {"arg", "mse", "mae"}
+
+
+def _formula_line(content):
+    """The LaTeX of a text piece that is only one formula, or None. Must convert to MathML."""
+    text = content.strip()
+    if not text or "\n" in text or len(text) > 160 or "`" in text or "|" in text:
+        return None  # "|" : a pipe-table row, merged into a table further down
+    math = text.replace("$", "").strip()
+    if not _FORMULA_SIGNAL.search(math):
+        return None
+    words = [w.lower() for w in _WORD.findall(math)]
+    if sum(1 for w in words if w not in _COMMAND_WORDS) > 1:  # ordinary words: it's a sentence
+        return None
+    math = _repair_math_commands(math)
+    return math if equation_converts(math) else None
+
+
+_DISPLAY_MATH = re.compile(r"^\s*(?:\$\$([^$]+)\$\$|\\\[(.+?)\\\])\s*$", re.S)
 
 
 LOW_CONFIDENCE = 0.3
@@ -189,8 +247,10 @@ def tidy_page_nodes(data, *, text_layer="", chrome=()):
             kept.append(node)
             continue
         words = node["content"].split()
-        if not has_heading and title and [w.lower() for w in words] == [w.lower() for w in title]:
-            # The slide title came back as plain text (or an "equation"): make it the heading.
+        plain = _strip_emphasis(node["content"]).split()
+        if not has_heading and title and [w.lower() for w in plain] == [w.lower() for w in title]:
+            # The slide title came back as plain or bold text (or an "equation"): make it the heading.
+            node["content"] = " ".join(plain)
             node["extra"] = {**(node.get("extra") or {}), "heading_level": 1}
             has_heading = True
             kept.append(node)
@@ -236,13 +296,14 @@ def clean_nodes(data, *, drop_junk=True):
                 is_junk(content) or is_leaked_prompt(content) or is_meta_commentary(content)):
             continue
         if isinstance(content, str):
-            node["content"] = _html_scripts_to_latex(_repair_latex_escapes(content, node.get("kind")))
+            node["content"] = _repair_math(_html_scripts_to_latex(_repair_latex_escapes(content, node.get("kind"))),
+                                           node.get("kind"))
             if node.get("kind") == "text":
                 node["content"] = _wrap_bare_latex(node["content"])
         if node.get("kind") == "text" and isinstance(node.get("content"), str) \
                 and isinstance(node.get("extra"), dict) and node["extra"].get("heading_level"):
             # A heading node is the heading text only; the level lives in heading_level.
-            node["content"] = _HEADING_MARKS.sub("", node["content"])
+            node["content"] = _strip_emphasis(_HEADING_MARKS.sub("", node["content"]))
         extra = node.get("extra")
         if isinstance(extra, dict):
             for key in ("long_description", "summary"):  # inline math in descriptions too
@@ -340,6 +401,13 @@ def normalize_kinds(data, *, allow_code=True):
                 node["content"] = str(extra["headers"][0])
             _as_text(node)
             continue
+        if node.get("kind") == "text" and not extra.get("heading_level"):
+            display = _DISPLAY_MATH.match(node["content"])
+            formula = (display.group(1) or display.group(2)).strip() if display else _formula_line(node["content"])
+            if formula:
+                # A displayed formula written as text ($$...$$ or a bare formula line): one equation.
+                node.update(kind="equation", content=formula, extra={})
+                continue
         if node.get("kind") == "code":
             language = str((node.get("extra") or {}).get("language", "")).strip().lower()
             if not allow_code or language in PROSE_CODE_LANGUAGES:

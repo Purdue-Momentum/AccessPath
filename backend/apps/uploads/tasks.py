@@ -320,7 +320,9 @@ def _chrome_lines(pages_lines):
     return {line for line, n in counts.items() if n >= need}
 
 
-MONOSPACE_FONT_HINTS = ("mono", "courier", "consolas", "typewriter", "cmtt", "menlo", "inconsolata", "code")
+# "cursor" is TeX Gyre Cursor, the Courier clone LaTeX slides use for code.
+MONOSPACE_FONT_HINTS = ("mono", "courier", "cursor", "consolas", "typewriter", "cmtt", "lmtt", "txtt", "menlo",
+                        "inconsolata", "code", "fixed", "andale", "cousine")
 
 
 def _has_monospace(page):

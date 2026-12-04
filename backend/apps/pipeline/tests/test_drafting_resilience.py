@@ -391,3 +391,78 @@ def test_latex_eaten_by_json_is_repaired_in_long_descriptions():
                        "extra": {"long_description": "It computes $N = p \times q$."}}]}
     drafting.clean_nodes(data)
     assert data["nodes"][0]["extra"]["long_description"] == "It computes $N = p \\times q$."
+
+
+# ---- ML Lecture 1: code, bold titles and math written without backslashes ----
+
+def test_tex_gyre_cursor_counts_as_a_code_font():
+    from apps.uploads import tasks
+
+    class Page:
+        def get_fonts(self):
+            return [(0, "", "", "KYVNUF+TeXGyreCursor-Regular-Identity-H", "", "")]
+    assert tasks._has_monospace(Page())
+
+
+def test_bold_slide_title_becomes_a_plain_heading():
+    data = {"nodes": [{"kind": "text", "content": "**Fit a line, then predict a new delivery**",
+                       "extra": {"heading_level": None}},
+                      {"kind": "text", "content": "Body", "extra": {"heading_level": None}}]}
+    drafting.tidy_page_nodes(data, text_layer="Fit a line, then predict a new delivery\nLinear regression")
+    assert data["nodes"][0]["content"] == "Fit a line, then predict a new delivery"
+    assert data["nodes"][0]["extra"]["heading_level"] == 1
+
+
+def test_heading_loses_its_bold_markers():
+    data = {"nodes": [{"kind": "text", "content": "**Regularization**", "extra": {"heading_level": 1}}]}
+    drafting.clean_nodes(data)
+    assert data["nodes"][0]["content"] == "Regularization"
+
+
+def test_display_math_written_as_text_becomes_an_equation():
+    data = {"nodes": [{"kind": "text", "content": "$$(26 - 29)^2 = 9$$", "extra": {"heading_level": None}},
+                      {"kind": "text", "content": "$$a$$ and $$b$$", "extra": {"heading_level": None}}]}
+    drafting.normalize_kinds(data)
+    assert data["nodes"][0] == {"kind": "equation", "content": "(26 - 29)^2 = 9", "extra": {}}
+    assert data["nodes"][1]["kind"] == "text"  # prose with two formulas stays text
+
+
+def test_missing_backslashes_are_put_back_inside_math_only():
+    data = {"nodes": [
+        {"kind": "equation", "content": "min_{θ} 1/n  sum_{i=1}^{n}  ℓ(f_{θ}(x_{i}), y_{i})"},
+        {"kind": "equation", "content": "MSE(a,b) = {1 over n} sum_{i=1}^{n} (a + b x_i - y_i)^2"},
+        {"kind": "equation", "content": "\\min_{\\theta} \\frac{1}{n} \\sum_i x_i + \\text{max loss}"},
+        {"kind": "text", "content": "We sum the errors and find the min: $argmin_{a} sum_i e_i$.",
+         "extra": {"heading_level": None}},
+    ]}
+    drafting.clean_nodes(data)
+    eq1, eq2, eq3, text = (n["content"] for n in data["nodes"])
+    assert eq1 == "\\min_{θ} 1/n  \\sum_{i=1}^{n}  ℓ(f_{θ}(x_{i}), y_{i})"
+    assert eq2 == "MSE(a,b) = \\frac{1}{n} \\sum_{i=1}^{n} (a + b x_i - y_i)^2"
+    assert eq3 == "\\min_{\\theta} \\frac{1}{n} \\sum_i x_i + \\text{max loss}"  # already right; \text kept
+    assert text == "We sum the errors and find the min: $\\arg\\min_{a} \\sum_i e_i$."
+    from apps.pipeline.quality import equation_converts
+    assert equation_converts(eq1) and equation_converts(eq2)
+
+
+def test_a_bare_formula_line_becomes_an_equation_but_sentences_stay_text():
+    # Real pieces from the text-only fallback on ML Lecture 1, pages 6 and 8.
+    contents = ["min_{a,b} 1/n sum_{i=1}^{n} (a + b x_{i} - y_{i})^{2}",
+                "(y - hat{y})^{2}",
+                "R̂(θ) = 1/n $Σ_{i=1}^{n}$ ℓ(f_θ(x_i), y_i)",
+                "Example: if y = 29 and hat{y} = 26 minutes, the squared error is (26 - 29)^{2} = 9.",
+                "Fit a and b by minimizing mean squared error (MSE) across n deliveries:",
+                "x_1 = 3\nx_2 = 4"]
+    data = {"nodes": [{"kind": "text", "content": c, "extra": {"heading_level": None}} for c in contents]}
+    drafting.normalize_kinds(data)
+    kinds = [n["kind"] for n in data["nodes"]]
+    assert kinds == ["equation", "equation", "equation", "text", "text", "text"]
+    assert data["nodes"][0]["content"] == "\\min_{a,b} 1/n \\sum_{i=1}^{n} (a + b x_{i} - y_{i})^{2}"
+    assert data["nodes"][1]["content"] == "(y - \\hat{y})^{2}"
+    assert "$" not in data["nodes"][2]["content"]
+
+
+def test_a_heading_is_never_turned_into_an_equation():
+    data = {"nodes": [{"kind": "text", "content": "x^2 = y", "extra": {"heading_level": 1}}]}
+    drafting.normalize_kinds(data)
+    assert data["nodes"][0]["kind"] == "text"
