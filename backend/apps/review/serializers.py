@@ -49,8 +49,6 @@ class ReviewActionSerializer(serializers.ModelSerializer):
 
 class NodeSerializer(serializers.ModelSerializer):
     current_version = NodeVersionSerializer(read_only=True)
-    source_file = serializers.UUIDField(source="document.source_file_id", read_only=True,
-                                        help_text="The uploaded file (documents/{id}) this node came from.")
 
     class Meta:
         model = Node
@@ -59,7 +57,6 @@ class NodeSerializer(serializers.ModelSerializer):
             "klass",
             "lecture",
             "document",
-            "source_file",
             "order",
             "kind",
             "state",
@@ -111,12 +108,28 @@ class ActionInputSerializer(serializers.Serializer):
 class BulkApproveInputSerializer(serializers.Serializer):
     node_ids = serializers.ListField(
         child=serializers.UUIDField(),
-        allow_empty=False,
-        help_text="List of node UUIDs to bulk approve.",
+        required=False,
+        allow_empty=True,
+        help_text="Optional list of node UUIDs to approve. If omitted/empty, approves all eligible nodes in the class.",
+    )
+    lecture = serializers.UUIDField(
+        required=False,
+        allow_null=True,
+        help_text="Optional lecture UUID to scope Approve All to a single lecture.",
+    )
+    source_file = serializers.UUIDField(
+        required=False,
+        allow_null=True,
+        help_text="Optional source_file UUID to scope Approve All to a single uploaded file.",
     )
 
 
 class VersionCreateInputSerializer(serializers.Serializer):
     content = serializers.CharField()
+    long_description = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        help_text="Longer image/graph description saved into extra.long_description.",
+    )
     extra = serializers.JSONField(required=False, default=dict)
     note = serializers.CharField(required=False, allow_blank=True, default="")
