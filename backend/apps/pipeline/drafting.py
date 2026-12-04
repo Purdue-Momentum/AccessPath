@@ -9,6 +9,8 @@ import threading
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 
+from apps.exports.rendering import TABLE_SUMMARY_LABEL
+
 from . import client, prompts
 from .contract import SCHEMA, ContractError, validate_document
 from .quality import equation_converts, is_junk, is_leaked_prompt, is_meta_commentary
@@ -486,6 +488,67 @@ def unconverted_page(page, text, reason):
             "content": body[:20_000], "extra": {"heading_level": None}}
 
 
+# One review piece per page: a page's headings, prose, equations and tables are merged into one
+# Markdown text node, so a reviewer checks a slide at a time instead of a sentence at a time.
+# Code, images and graphs stay their own pieces: they are reviewed differently (alt text, language).
+# Nothing is lost for students: the export turns the $$ blocks back into MathML and the pipe tables
+# back into real tables (exports/rendering.py, _LectureRenderer.text).
+PAGE_MERGED_KINDS = {"text", "equation", "table"}
+
+
+def _pipe_cell(value):
+    return " ".join(str(value).split()).replace("|", "\\|")
+
+
+def page_block(node):
+    """One node as the Markdown it takes inside a merged page piece."""
+    content = (node.get("content") or "").strip()
+    extra = node.get("extra") or {}
+    if node["kind"] == "equation":
+        return f"$$\n{content}\n$$" if content else ""
+    if node["kind"] == "table":
+        headers, rows = extra.get("headers") or [], extra.get("rows") or []
+        if not headers:
+            return content
+        lines = ["| " + " | ".join(_pipe_cell(c) for c in headers) + " |",
+                 "|" + "---|" * len(headers)]
+        lines += ["| " + " | ".join(_pipe_cell(c) for c in row) + " |" for row in rows]
+        summary = " ".join(str(extra.get("summary") or "").split())
+        table = "\n".join(lines)
+        return f"{TABLE_SUMMARY_LABEL} {summary}\n\n{table}" if summary else table
+    level = extra.get("heading_level")
+    if isinstance(level, int) and 1 <= level <= 6 and content:
+        return "#" * level + " " + " ".join(content.split())
+    return content
+
+
+def merge_page_text(records):
+    """
+    records: (node, model) pairs in reading order. Returns them with each page's text, equation
+    and table nodes merged into one text node, placed where the page's first one was. Its
+    confidence is the lowest of the parts, so an unsure line still flags the whole page.
+    """
+    out, merged_at = [], {}
+    for node, model in records:
+        page = node["source_ref"]["page"]
+        if node["kind"] not in PAGE_MERGED_KINDS or page is None:
+            out.append((node, model))
+            continue
+        block = page_block(node)
+        if not block:
+            continue
+        if page in merged_at:
+            target = out[merged_at[page]][0]
+            target["content"] += "\n\n" + block
+            target["confidence"] = min(target["confidence"], node["confidence"])
+            continue
+        merged_at[page] = len(out)
+        out.append(({"id": node["id"], "order": node["order"], "kind": "text", "confidence": node["confidence"],
+                     "source_ref": {"page": page, "asset_id": None, "box": None},
+                     "content": block, "extra": {"heading_level": None}}, model))
+    return out
+
+
 def chunks(raw):
     if len(raw) > MAX_MARKDOWN_BYTES:
         raise ContractError("Markdown exceeds processing size limit")
@@ -698,6 +761,7 @@ def draft_document(*, raw, manifest, context, load_asset, accounting, heartbeat=
     # This is an explicit fallback, not a claim to recover layout that B did not supply.
     if all(n["source_ref"]["page"] is not None for n, _ in records):
         records.sort(key=lambda r: r[0]["source_ref"]["page"])
+    records = merge_page_text(records)
     for i, (node, _) in enumerate(records):
         node.update(id=f"n{i + 1}", order=i)
     document = {"schema_version": "0.1-proposal", "nodes": [n for n, _ in records]}

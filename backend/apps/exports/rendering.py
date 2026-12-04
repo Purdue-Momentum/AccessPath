@@ -162,7 +162,34 @@ class _LectureRenderer:
                 raise ExportError("a heading is empty.")
             tag = f"h{self._heading_level(level)}"
             return f"<{tag}>{self._inline(heading)}</{tag}>"
-        tokens = self.md.parse(node.content)
+        # A whole page in one piece (pipeline drafting.merge_page_text) holds display equations and
+        # pipe tables between its paragraphs. Give those the same accessible markup as equation and
+        # table pieces (MathML with words, real tables with a summary) instead of plain Markdown.
+        out, prose = [], []
+
+        def flush():
+            if prose:
+                out.append(self._markdown("\n\n".join(prose)))
+                prose.clear()
+
+        for block in re.split(r"\n\s*\n", node.content.strip()):
+            display = _DISPLAY_MATH.match(block)
+            if display:
+                flush()
+                out.append(self.equation(NodeContent("equation", display.group(1).strip())))
+            elif _is_pipe_table(block):
+                summary = ""
+                if prose and prose[-1].startswith(TABLE_SUMMARY_LABEL):
+                    summary = prose.pop()[len(TABLE_SUMMARY_LABEL):].strip()
+                flush()
+                out.append(self.table(NodeContent("table", block, {"summary": summary})))
+            elif block.strip():
+                prose.append(block)
+        flush()
+        return "\n".join(out)
+
+    def _markdown(self, text: str) -> str:
+        tokens = self.md.parse(text)
         for i, token in enumerate(tokens):
             if token.type == "heading_open":
                 # heading_open, inline, heading_close
@@ -370,6 +397,13 @@ class _LectureRenderer:
 
 
 _TABLE_SEPARATOR = re.compile(r"^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$")
+_DISPLAY_MATH = re.compile(r"^\s*\$\$(.+?)\$\$\s*$", re.S)
+TABLE_SUMMARY_LABEL = "About this table:"  # the line before a table in a merged page piece
+
+
+def _is_pipe_table(block: str) -> bool:
+    lines = [line for line in block.strip().splitlines() if line.strip()]
+    return len(lines) >= 2 and lines[0].lstrip().startswith("|") and bool(_TABLE_SEPARATOR.match(lines[1]))
 
 
 def _split_row(line: str) -> list[str]:

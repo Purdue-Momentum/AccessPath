@@ -466,3 +466,42 @@ def test_a_heading_is_never_turned_into_an_equation():
     data = {"nodes": [{"kind": "text", "content": "x^2 = y", "extra": {"heading_level": 1}}]}
     drafting.normalize_kinds(data)
     assert data["nodes"][0]["kind"] == "text"
+
+
+# ---- One review piece per page ----
+
+def _rec(kind, content, page, confidence=0.9, **extra):
+    return ({"id": "n1", "order": 0, "kind": kind, "confidence": confidence,
+             "source_ref": {"page": page, "asset_id": "a" if kind in {"image", "graph"} else None, "box": None},
+             "content": content, "extra": extra}, "m")
+
+
+def test_a_pages_text_equation_and_table_become_one_piece():
+    records = [
+        _rec("text", "Fit a line", 2, heading_level=1),
+        _rec("text", "We predict time from distance.", 2),
+        _rec("image", "Scatter plot", 2, long_description="Dots"),
+        _rec("equation", r"\hat{y} = a + bx", 2, confidence=0.4),
+        _rec("table", "", 2, headers=["x", "y"], rows=[["1", "a|b"]], summary="Each row is one trip."),
+        _rec("code", "print(1)", 2, language="python"),
+        _rec("text", "Next slide", 3),
+    ]
+    out = [node for node, _ in drafting.merge_page_text(records)]
+    assert [n["kind"] for n in out] == ["text", "image", "code", "text"]
+    page = out[0]
+    assert page["content"] == ("# Fit a line\n\nWe predict time from distance.\n\n$$\n\\hat{y} = a + bx\n$$\n\n"
+                               "About this table: Each row is one trip.\n\n| x | y |\n|---|---|\n| 1 | a\\|b |")
+    assert page["confidence"] == 0.4  # the least sure part flags the page
+    assert page["extra"] == {"heading_level": None}
+    assert out[3]["content"] == "Next slide"
+
+
+def test_draft_document_returns_one_text_piece_per_page():
+    def fake(*, purpose, messages, **_):
+        nodes = [_node("Title"), _node("A sentence.", node_id="n2", order=1)]
+        nodes[0]["extra"] = {"heading_level": 1}
+        return client.Completion({"schema_version": "0.1-proposal", "nodes": nodes}, "m")
+
+    document, models = _run_pages(fake)
+    assert [n["content"] for n in document["nodes"]] == ["# Title\n\nA sentence."] * len(_page_manifest())
+    assert len(models) == len(document["nodes"])

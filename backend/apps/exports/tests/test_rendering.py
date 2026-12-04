@@ -199,3 +199,14 @@ def test_table_can_be_read_as_sentences():
 
 def test_table_with_no_rows_has_no_sentences():
     assert "<details" not in render(NodeContent("table", "Empty", {"headers": ["A", "B"], "rows": []})).html
+
+def test_a_merged_page_keeps_accessible_equations_and_tables():
+    content = ("# Fit a line\n\nWe predict time.\n\n$$\n\\hat{y} = a + bx\n$$\n\n"
+               "About this table: Each row is one trip.\n\n| x | y |\n|---|---|\n| 1 | 2 |\n\nThe end.")
+    out = render(NodeContent("text", content)).html
+    assert "<h2>Fit a line</h2>" in out
+    assert '<div class="equation" tabindex="0"><math' in out and "In words:" in out
+    assert '<th scope="col">x</th>' in out
+    assert "About table 1:</span> Each row is one trip." in out
+    assert "About this table" not in out and "$$" not in out
+    assert out.index("We predict") < out.index("<div class=\"equation\"") < out.index("<table") < out.index("The end.")
