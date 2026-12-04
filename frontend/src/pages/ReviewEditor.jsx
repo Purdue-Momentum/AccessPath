@@ -3,6 +3,7 @@ import { Link, useParams } from "react-router-dom";
 import { apiGet, apiPatch, apiPost, originalUrl, pageImageUrl } from "../lib/api.js";
 import { COURSE_LABEL, NODE_KIND, NODE_STATE, formatDateTime, formatTime } from "../lib/format.js";
 import { displayName, useSession } from "../lib/session.jsx";
+import Modal from "../components/Modal.jsx";
 
 function CheckIcon() {
   return (
@@ -11,6 +12,39 @@ function CheckIcon() {
     </svg>
   );
 }
+
+// Small donut chart showing an ADA compliance percentage. Placeholder values only
+// (frontend); a backend would supply the real per-page scores later.
+function AdaDonut({ percent, label }) {
+  const r = 16;
+  const c = 2 * Math.PI * r;
+  const offset = c * (1 - percent / 100);
+  const color = percent >= 80 ? "#16a34a" : percent >= 60 ? "#ca8a04" : "#dc2626";
+  return (
+    <div className="flex items-center gap-2">
+      <svg width="44" height="44" viewBox="0 0 44 44" aria-hidden="true" className="flex-shrink-0">
+        <circle cx="22" cy="22" r={r} fill="none" stroke="#e5e7eb" strokeWidth="5" />
+        <circle
+          cx="22" cy="22" r={r} fill="none" stroke={color} strokeWidth="5" strokeLinecap="round"
+          strokeDasharray={c} strokeDashoffset={offset} transform="rotate(-90 22 22)"
+        />
+        <text x="22" y="22" dominantBaseline="central" textAnchor="middle" fontSize="11" fontWeight="700" fill="#374151">
+          {percent}%
+        </text>
+      </svg>
+      <span className="text-xs text-gray-600">{label}</span>
+    </div>
+  );
+}
+
+// Guide for writing ADA-compliant alt text, shown in a dialog. (Static content.)
+const ALT_TEXT_GUIDE = [
+  "Alt text should be short and to the point.",
+  "Alt text should communicate the same information as the visual content.",
+  "Alt text should refer to relevant content provided by the image, rather than simply describing how the image looks.",
+  "Alt text should not contain any extra or unnecessary information, and should not repeat information that is already provided in the text.",
+  "Alt text must be in the same language as the main content. For example, if you translate an English document into Spanish, you must also translate the alt text into Spanish.",
+];
 
 // What each role may do in each state. Mirrors backend review/state_machine.py TRANSITIONS.
 const ACTIONS = {
@@ -156,11 +190,17 @@ function groupByPage(nodes) {
 }
 
 // One page of the original beside the pieces drafted from it (PIPELINE_REWORK.md R1).
-function PageGroup({ docId, page, total, children }) {
+function PageGroup({ docId, page, total, adaPercent, children }) {
   const [missing, setMissing] = useState(false);
   return (
     <section aria-label={`Page ${page}`} className="grid grid-cols-5 gap-5 items-start">
-      <div className="col-span-2 sticky top-4">
+      <div className="col-span-2 sticky top-4 flex flex-col gap-3">
+        {/* ADA compliance score for this page (placeholder value). */}
+        {adaPercent != null && (
+          <div className="flex items-center gap-3 rounded-xl border border-gray-200 bg-white p-3">
+            <AdaDonut percent={adaPercent} label="ADA compliance" />
+          </div>
+        )}
         <div className="rounded-xl border border-gray-200 bg-white p-3">
           <h2 className="text-xs font-semibold text-gray-700 mb-2">Page {page}{total ? ` of ${total}` : ""} of the original</h2>
           {missing ? (
@@ -216,6 +256,7 @@ export default function ReviewEditor() {
   const [events, setEvents] = useState([]);
   const [error, setError] = useState(null);
   const [activityOpen, setActivityOpen] = useState(false);
+  const [guideOpen, setGuideOpen] = useState(false);
   const [bulkBusy, setBulkBusy] = useState(false);
   const [bulkError, setBulkError] = useState(null);
 
@@ -278,6 +319,14 @@ export default function ReviewEditor() {
   const groups = groupByPage(nodes);
   const byPage = isPdf && nodes.length > 0 && groups.every((g) => g.page != null);
   const pageCount = Math.max(0, ...nodes.map((n) => n.source_ref?.page || 0));
+  // Placeholder ADA compliance scores — one per page in the document. Frontend-only
+  // sample values; a backend would provide the real per-page scores later.
+  const adaPageCount = pageCount > 0 ? pageCount : Math.max(1, groups.length);
+  const SAMPLE_ADA = [92, 78, 64, 88, 71, 95, 59, 83];
+  const adaScores = Array.from({ length: adaPageCount }, (_, i) => ({
+    page: i + 1,
+    percent: SAMPLE_ADA[i % SAMPLE_ADA.length],
+  }));
   const card = (n) => <NodeCard key={`${n.id}-${n.current_version?.id}-${n.state}`} node={n} role={role} onChanged={refreshAndPoll} />;
 
   const bulkApprove = async () => {
@@ -311,9 +360,14 @@ export default function ReviewEditor() {
             <span className="text-xs text-gray-400">
               {count("ta_review")} waiting for TA · {count("prof_review")} for professor · {count("flagged")} flagged
             </span>
-            <button onClick={() => setActivityOpen((o) => !o)} className="mt-1 text-xs font-medium text-blue-700 hover:underline">
-              {activityOpen ? "Hide activity" : "View activity"}
-            </button>
+            <div className="mt-1 flex items-center gap-3">
+              <button onClick={() => setGuideOpen(true)} className="text-xs font-medium text-blue-700 hover:underline">
+                Alt text guide
+              </button>
+              <button onClick={() => setActivityOpen((o) => !o)} className="text-xs font-medium text-blue-700 hover:underline">
+                {activityOpen ? "Hide activity" : "View activity"}
+              </button>
+            </div>
           </div>
         </div>
 
@@ -372,7 +426,7 @@ export default function ReviewEditor() {
           )}
           {byPage
             ? groups.map((g) => (
-                <PageGroup key={`page-${g.page}-${g.nodes[0].id}`} docId={doc.id} page={g.page} total={pageCount}>
+                <PageGroup key={`page-${g.page}-${g.nodes[0].id}`} docId={doc.id} page={g.page} total={pageCount} adaPercent={adaScores.find((s) => s.page === g.page)?.percent}>
                   {g.nodes.map(card)}
                 </PageGroup>
               ))
@@ -404,6 +458,34 @@ export default function ReviewEditor() {
           </aside>
         </div>
       )}
+
+
+      {/* Alt text ADA guide dialog */}
+      <Modal open={guideOpen} onClose={() => setGuideOpen(false)} maxWidth="max-w-lg">
+        <h2 className="text-lg font-semibold text-gray-900 mb-1">Writing ADA-compliant alt text</h2>
+        <p className="text-xs text-gray-500 mb-4">A quick guide for describing figures accessibly.</p>
+        <ul className="list-disc space-y-2 pl-5 text-sm text-gray-700">
+          {ALT_TEXT_GUIDE.map((item, i) => (
+            <li key={i}>{item}</li>
+          ))}
+        </ul>
+        <a
+          href="https://www.section508.gov/create/alternative-text/"
+          target="_blank"
+          rel="noreferrer"
+          className="mt-4 inline-block text-sm font-semibold text-blue-700 hover:underline"
+        >
+          Click here for more information ↗
+        </a>
+        <div className="mt-5 flex justify-end">
+          <button
+            onClick={() => setGuideOpen(false)}
+            className="rounded-lg border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50"
+          >
+            Close
+          </button>
+        </div>
+      </Modal>
     </div>
   );
 }
