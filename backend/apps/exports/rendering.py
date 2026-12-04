@@ -81,6 +81,8 @@ def mathml(latex: str, *, display: str) -> str:
     latex = _strip_math_delimiters(latex)
     if not latex:
         raise ExportError("An equation is empty.")
+    # latex2mathml writes a bare "&" for aligned, which is not valid XML. align* gives the same layout.
+    latex = latex.replace(r"\begin{aligned}", r"\begin{align*}").replace(r"\end{aligned}", r"\end{align*}")
     # "\\int" is a line break followed by the letters i, n, t. Usually text copied from JSON without decoding.
     if "\\begin" not in latex and re.search(r"\\\\[A-Za-z]", latex):
         raise ExportError(f"This LaTeX has a double backslash before a command. Use one backslash: {latex}")
@@ -105,6 +107,17 @@ def _strip_math_delimiters(latex: str) -> str:
 
 _BARE_LATEX = re.compile(r"[\^_]\{|[\^_][A-Za-z0-9]|\\[A-Za-z]+")
 _PLAIN_NUMBER = re.compile(r"^[-+]?\d+([.,]\d+)?$")
+
+
+def _looks_like_math(text: str) -> bool:
+    """x^{2}, v_{max}, \\alpha: yes. user_id, "Speed (m/s^2)": no, those are words, not maths."""
+    if "$" in text or len(text) > 80 or not _BARE_LATEX.search(text):
+        return False
+    rest = re.sub(r"\\[A-Za-z]+", "", text)        # drop commands like \\alpha
+    rest = re.sub(r"[_^]\{[^{}]*\}", "", rest)      # drop braced sub/superscripts like _{max}
+    return not re.search(r"[A-Za-z]{2,}", rest)   # any word left means it is text
+
+
 WIDE_TABLE_COLUMNS = 8
 
 
@@ -174,7 +187,11 @@ class _LectureRenderer:
         # tabindex: a wide equation scrolls sideways on a phone, and keyboard users must be able to reach it.
         math = mathml(node.content, display="block")
         # The same equation in plain words, for read-aloud tools that only read the visible characters.
-        words = html.escape(mathml_to_words(math))
+        try:
+            words = html.escape(mathml_to_words(math))
+        except Exception:  # the "In words" line is a bonus; never fail the whole export over it
+            self.warnings.append("An equation could not be put into words, so it has no 'In words' line.")
+            return f'<div class="equation" tabindex="0">{math}</div>'
         return (f'<div class="equation" tabindex="0">{math}</div>\n'
                 f'<p class="math-words"><span class="math-words-label">In words:</span> {words}</p>')
     # for the figure type of node
@@ -193,8 +210,9 @@ class _LectureRenderer:
                                  f"their axes, trend and key values.")
 
         image = self._image(node.asset_key, alt, number)
-        if image is None:
-            self.warnings.append(f"Figure {number} has no image file, so only its description was exported.")
+        if not image:
+            if image is None:
+                self.warnings.append(f"Figure {number} has no image file, so only its description was exported.")
             image = f'<p class="figure-description">{html.escape(alt)}</p>'
         caption = f'<span class="figure-label">Figure {number}.</span>'
         if long_description:
@@ -337,7 +355,7 @@ class _LectureRenderer:
     def _cell(self, text: str) -> str:
         """A table cell. Models often write math in cells without $ ("x^{2}"); show it as math."""
         text = str(text).strip()
-        if "$" not in text and _BARE_LATEX.search(text) and len(text) <= 80:
+        if _looks_like_math(text):
             try:
                 return mathml(text, display="inline")
             except Exception:  # not LaTeX after all: show the characters
@@ -358,7 +376,10 @@ class _LectureRenderer:
             return None
         mime = mimetypes.guess_type(key)[0] or ""
         if mime not in IMAGE_TYPES:
-            raise ExportError(f"Figure {number} is not a supported image type ({key.rsplit('/', 1)[-1]}).")
+            # e.g. EMF or WMF diagrams from PowerPoint. Browsers can't show them; nobody in review can fix that.
+            self.warnings.append(f"Figure {number} is in {key.rsplit('.', 1)[-1].upper()} format, which browsers "
+                                 "can't show, so only its description was exported.")
+            return ""
         try:
             data = self.load_asset(key)
         except Exception as e:

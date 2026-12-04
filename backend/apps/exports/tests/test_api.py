@@ -1,6 +1,7 @@
 from unittest.mock import patch
 
 from apps.classes import services as class_services
+from apps.classes.models import Lecture
 from apps.exports.models import Export
 from apps.review.models import Node
 
@@ -104,3 +105,25 @@ def test_export_file_serves_finished_html(api, world):
     assert res["Content-Type"].startswith("text/html")
     assert res["Content-Disposition"] == 'inline; filename="lecture-4-work-and-energy.html"'
     assert dl["Content-Disposition"].startswith("attachment;")
+
+
+
+
+def test_post_with_document_exports_only_that_file(api, world):
+    world.add_node()
+    other_lecture = Lecture.objects.create(klass=world.klass, title="Lecture 5", order=5)
+    login(api, "ta@purdue.edu")
+    with patch("apps.exports.tasks.build_html_export.delay"):
+        res = api.post(exports_url(world), {"document_id": str(world.source.id)}, format="json")
+    assert res.status_code == 202
+    assert res.data["document"] == str(world.source.id)
+    listed = api.get(exports_url(world), {"document": str(world.source.id)})
+    assert [e["id"] for e in listed.data] == [res.data["id"]]
+    other_url = f"/api/v1/classes/{world.klass.id}/lectures/{other_lecture.id}/exports"
+    assert api.post(other_url, {"document_id": str(world.source.id)}, format="json").status_code == 404
+
+
+def test_post_with_a_bad_document_id_is_refused(api, world):
+    login(api, "ta@purdue.edu")
+    assert api.post(exports_url(world), {"document_id": "not-a-uuid"}, format="json").status_code == 400
+    assert api.get(exports_url(world), {"document": "not-a-uuid"}).status_code == 400

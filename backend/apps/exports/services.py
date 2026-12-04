@@ -20,23 +20,31 @@ EXPORTABLE_STATES = {Node.State.APPROVED, Node.State.EXPORTED}
 STILL_PROCESSING = {SourceFile.Status.UPLOADED, SourceFile.Status.PROCESSING}
 
 
-def lecture_nodes(lecture) -> list[Node]:
-    """Every node in the lecture, in reading order, with its current version loaded."""
+def lecture_nodes(lecture, source_file=None) -> list[Node]:
+    """Every node in the lecture (or only in source_file), in reading order, with its current version loaded."""
+    nodes = Node.objects.filter(lecture=lecture)
+    if source_file is not None:
+        nodes = nodes.filter(document__source_file=source_file)
     return list(
-        Node.objects.filter(lecture=lecture)
-        .select_related("current_version")
+        nodes.select_related("current_version")
         .order_by("document__source_file__created_at", "order", "created_at")
     )
 
 
-def export_blockers(lecture, nodes: list[Node] | None = None) -> list[str]:
-    """Reasons this lecture can't be exported yet, in plain words. An empty list means it can."""
-    nodes = lecture_nodes(lecture) if nodes is None else nodes
+def export_blockers(lecture, nodes: list[Node] | None = None, source_file=None) -> list[str]:
+    """Reasons this lecture (or this one file) can't be exported yet, in plain words. Empty means it can."""
+    nodes = lecture_nodes(lecture, source_file) if nodes is None else nodes
     blockers = []
-    if lecture.source_files.filter(status__in=STILL_PROCESSING).exists():
-        blockers.append("A file in this lecture is still being processed.")
-    if not nodes:
-        blockers.append("This lecture has no content yet.")
+    if source_file is not None:
+        if source_file.status in STILL_PROCESSING:
+            blockers.append("This file is still being processed.")
+        if not nodes:
+            blockers.append("This file has no content yet.")
+    else:
+        if lecture.source_files.filter(status__in=STILL_PROCESSING).exists():
+            blockers.append("A file in this lecture is still being processed.")
+        if not nodes:
+            blockers.append("This lecture has no content yet.")
     waiting = Counter(n.get_state_display() for n in nodes if n.state not in EXPORTABLE_STATES)
     if waiting:
         total = sum(waiting.values())
@@ -53,14 +61,16 @@ def class_label(klass) -> str:
     return f"{label}, {klass.term}" if klass.term else label
 
 
-def start_export(*, lecture, user) -> Export:
-    """Create an Export and queue the build. Raises ExportError if the lecture isn't ready."""
+def start_export(*, lecture, user, source_file=None) -> Export:
+    """Create an Export and queue the build. With source_file, only that file is exported.
+    Raises ExportError if it isn't ready."""
     from .tasks import build_html_export  # imported here because tasks imports this module
 
-    blockers = export_blockers(lecture)
+    blockers = export_blockers(lecture, source_file=source_file)
     if blockers:
         raise ExportError(" ".join(blockers))
-    export = Export.objects.create(klass_id=lecture.klass_id, lecture=lecture, created_by=user)
+    export = Export.objects.create(klass_id=lecture.klass_id, lecture=lecture, source_file=source_file,
+                                   created_by=user)
     # Queue only after the row is committed, so the worker can always find it.
     transaction.on_commit(lambda: build_html_export.delay(str(export.id)))
     return export

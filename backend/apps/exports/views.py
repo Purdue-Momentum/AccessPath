@@ -11,11 +11,12 @@ from rest_framework.views import APIView
 from apps.classes.models import Lecture
 from apps.classes.permissions import IsClassMember
 from apps.storage import s3
+from apps.uploads.models import SourceFile
 
 from . import services
 from .models import Export
 from .rendering import ExportError
-from .serializers import DownloadSerializer, ExportSerializer
+from .serializers import DownloadSerializer, ExportCreateSerializer, ExportListQuerySerializer, ExportSerializer
 
 
 class LectureExportListCreate(APIView):
@@ -26,17 +27,26 @@ class LectureExportListCreate(APIView):
     def _lecture(self, class_id, lecture_id):
         return get_object_or_404(Lecture, id=lecture_id, klass_id=class_id)
 
-    @extend_schema(responses=ExportSerializer(many=True))
+    @extend_schema(parameters=[ExportListQuerySerializer], responses=ExportSerializer(many=True))
     def get(self, request, class_id, lecture_id):
         lecture = self._lecture(class_id, lecture_id)
+        query = ExportListQuerySerializer(data=request.query_params)
+        query.is_valid(raise_exception=True)
         exports = Export.objects.filter(lecture=lecture).select_related("lecture", "created_by")
+        if query.validated_data.get("document"):
+            exports = exports.filter(source_file_id=query.validated_data["document"])
         return Response(ExportSerializer(exports, many=True).data)
 
-    @extend_schema(request=None, responses={202: ExportSerializer, 409: None})
+    @extend_schema(request=ExportCreateSerializer, responses={202: ExportSerializer, 409: None})
     def post(self, request, class_id, lecture_id):
         lecture = self._lecture(class_id, lecture_id)
+        body = ExportCreateSerializer(data=request.data)
+        body.is_valid(raise_exception=True)
+        document_id = body.validated_data.get("document_id")
+        # Only a file that belongs to this lecture: anything else is "not found".
+        source_file = get_object_or_404(SourceFile, id=document_id, lecture=lecture) if document_id else None
         try:
-            export = services.start_export(lecture=lecture, user=request.user)
+            export = services.start_export(lecture=lecture, user=request.user, source_file=source_file)
         except ExportError as e:
             return Response({"detail": str(e)}, status=status.HTTP_409_CONFLICT)
         return Response(ExportSerializer(export).data, status=status.HTTP_202_ACCEPTED)

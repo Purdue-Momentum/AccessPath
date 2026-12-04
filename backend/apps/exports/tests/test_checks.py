@@ -138,3 +138,29 @@ def test_wide_labelled_table_is_flipped_to_read_top_to_bottom():
     assert page.count('scope="row"') == 10  # one row per value of x
     assert "rows are shown as columns" in page
     assert check_html(page) == []
+
+
+
+
+def test_words_in_table_cells_stay_text():
+    rows = [["user_id", "1"], ["Speed (m/s^2)", "2"], ["x_1", "3"], ["v_{max}", "4"], ["\\alpha", "5"]]
+    node = NodeContent("table", "", {"headers": ["Item", "Value"], "rows": rows, "summary": "s"})
+    page = render_lecture(title="L", class_label="C", nodes=[node], load_asset=lambda key: b"").html
+    assert "<td>user_id</td>" in page and "<td>Speed (m/s^2)</td>" in page
+    table = page[page.index("<table"):page.index("</table>")]
+    assert table.count("<math") == 3  # x_1, v_{max} and \alpha are maths
+
+
+def test_aligned_equation_is_exported_with_words():
+    result = render_lecture(title="L", class_label="C", load_asset=lambda key: b"",
+                            nodes=[NodeContent("equation", r"\begin{aligned} W &= Fd \\ &= 20 \end{aligned}")])
+    assert "<math" in result.html and "In words:" in result.html
+    assert check_html(result.html) == []
+
+
+def test_image_format_browsers_cant_show_exports_its_description():
+    node = NodeContent("image", "A force diagram.", {}, "classes/c/assets/u/slide3.emf")
+    result = render_lecture(title="L", class_label="C", nodes=[node], load_asset=lambda key: b"x")
+    assert '<p class="figure-description">A force diagram.</p>' in result.html
+    assert result.warnings == ["Figure 1 is in EMF format, which browsers can't show, so only its description "
+                               "was exported."]
