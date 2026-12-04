@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { apiGet, apiPost, uploadFiles } from "../lib/api.js";
 
 // File types the backend can convert (see backend/apps/uploads/tasks.py).
@@ -23,6 +23,7 @@ function SparklesIcon() {
 
 export default function Upload() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const [classes, setClasses] = useState([]);
   const [lectures, setLectures] = useState([]);
   const [course, setCourse] = useState("");
@@ -46,14 +47,20 @@ export default function Upload() {
   useEffect(() => {
     let cancelled = false;
     apiGet("/classes")
-      .then((data) => { if (!cancelled) setClasses(data); })
+      .then((data) => {
+        if (cancelled) return;
+        setClasses(data);
+        // Default the course to ?course=… (set by a course page's Upload button).
+        const wanted = searchParams.get("course");
+        if (wanted && data.some((c) => c.id === wanted)) setCourse(wanted);
+      })
       .catch((err) => {
         if (cancelled) return;
         if (err.status === 401 || err.status === 403) setNeedsLogin(true);
         else setLoadError(err.message);
       });
     return () => { cancelled = true; };
-  }, []);
+  }, [searchParams]);
 
   // Load lectures whenever the course changes.
   useEffect(() => {

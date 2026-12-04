@@ -141,7 +141,10 @@ export default function Shell({ children }) {
         <Link to={`/documents?course=${c.id}`} aria-current={active ? "page" : undefined} className="min-w-0 flex-1">
           <div className="text-sm font-semibold text-gray-900 leading-tight break-all">{c.name}</div>
           <div className="text-xs text-gray-500">
-            {[c.course_code, c.my_role === "ta" ? "TA" : "Professor"].filter(Boolean).join(" · ")}
+            {[c.course_code, c.term].filter(Boolean).join(" · ")}
+          </div>
+          <div className="text-xs text-gray-500">
+            {c.my_role === "ta" ? "TA" : "Professor"}
           </div>
         </Link>
         <button
@@ -239,8 +242,6 @@ export default function Shell({ children }) {
               )}
             </div>
           </div>
-
-          <div className="mt-auto px-3 pt-3 text-xs text-gray-400">{classes[0]?.term || ""}</div>
         </aside>
 
         {/* Drag handle to resize the sidebar */}

@@ -92,7 +92,7 @@ export default function CourseDocuments() {
       <div className="flex items-start justify-between mb-6">
         <h1 className="text-3xl font-bold text-gray-900">Course documents</h1>
         <Link
-          to="/upload"
+          to={`/upload?course=${course.id}`}
           className="flex items-center gap-2 rounded-lg bg-blue-900 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800 transition-colors"
         >
           <UploadIcon />
