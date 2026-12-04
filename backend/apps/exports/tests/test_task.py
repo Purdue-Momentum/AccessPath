@@ -6,7 +6,7 @@ from apps.exports.checks import Issue
 from apps.exports.models import Export
 from apps.exports.tasks import build_html_export
 from apps.review.models import Node, NodeVersion
-from apps.uploads.models import SourceFile
+from apps.uploads.models import ParsedDocument, SourceFile
 
 
 def run_export(world) -> Export:
@@ -112,3 +112,38 @@ def test_a_crash_marks_the_export_failed_and_reraises(world, fake_s3):
     export.refresh_from_db()
     assert export.status == Export.Status.FAILED
     assert "Something went wrong" in export.error
+
+
+
+def _second_file_with_unapproved_node(world):
+    """Another upload in the same lecture, with one node still waiting for review."""
+    other = SourceFile.objects.create(klass=world.klass, lecture=world.lecture, uploaded_by=world.ta,
+                                      original_name="l4-extra.pdf", extension="pdf", s3_key="k2",
+                                      status=SourceFile.Status.DONE)
+    doc = ParsedDocument.objects.create(source_file=other, markdown_s3_key="m2")
+    node = Node.objects.create(klass=world.klass, lecture=world.lecture, document=doc, kind="text",
+                               state=Node.State.TA_REVIEW, order=99, confidence=0.9, source_ref={})
+    node.current_version = NodeVersion.objects.create(node=node, number=1, content="Other file.", author_type="ai")
+    node.save()
+    return other
+
+
+def test_per_file_export_ignores_other_files_in_the_lecture(world, fake_s3):
+    mine = world.add_node(content="Only this file.")
+    _second_file_with_unapproved_node(world)
+    export = Export.objects.create(klass=world.klass, lecture=world.lecture, source_file=world.source,
+                                   created_by=world.prof)
+    build_html_export(str(export.id))
+    export.refresh_from_db()
+    assert export.status == Export.Status.DONE, export.error
+    assert export.version_ids == [str(mine.current_version_id)]
+    page = fake_s3.put.call_args.args[1].decode("utf-8")
+    assert "Only this file." in page and "Other file." not in page
+
+
+def test_whole_lecture_export_still_waits_for_every_file(world, fake_s3):
+    world.add_node()
+    _second_file_with_unapproved_node(world)
+    export = run_export(world)
+    assert export.status == Export.Status.FAILED
+    assert "1 item is not approved yet" in export.error

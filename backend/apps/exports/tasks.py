@@ -24,13 +24,13 @@ def build_html_export(export_id: str) -> None:
     equations and <figure> with alt text for images and graphs, with no node metadata.
     Records the exact NodeVersion ids used, so the export can be reproduced later.
     """
-    export = Export.objects.select_related("klass", "lecture").get(id=export_id)
+    export = Export.objects.select_related("klass", "lecture", "source_file").get(id=export_id)
     if export.status != Export.Status.QUEUED:
         return  # already built or already failed. A retried message must not build it twice.
 
     try:
-        nodes = services.lecture_nodes(export.lecture)
-        blockers = services.export_blockers(export.lecture, nodes)
+        nodes = services.lecture_nodes(export.lecture, export.source_file)
+        blockers = services.export_blockers(export.lecture, nodes, export.source_file)
         if blockers:
             raise ExportError(" ".join(blockers))
 
