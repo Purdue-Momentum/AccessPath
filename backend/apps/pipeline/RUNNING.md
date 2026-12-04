@@ -14,7 +14,7 @@ to the ignored `.env`, never a committed file:
 GENAI_API_KEY=your-private-key
 # Optional defaults (these models passed the small synthetic smoke check):
 GENAI_TEXT_MODEL=gpt-oss:120b
-GENAI_VISION_MODEL=gemma4:26b-a4b
+GENAI_VISION_MODEL=gemma3:27b  # gemma4:26b-a4b mislabels pieces; see PIPELINE_REWORK.md
 GENAI_BACKEND=vllm
 ```
 

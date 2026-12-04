@@ -49,10 +49,14 @@ def _check(value, schema, path):
     if "enum" in schema and value not in schema["enum"]:
         raise ContractError(f"{path}: unknown value")
     if kind == "object":
-        if set(value) != set(schema["properties"]):
+        # Every listed field is required unless the schema names a smaller "required" list
+        # (table extra.summary is optional, so older drafts stay valid).
+        required = set(schema.get("required", schema["properties"]))
+        if not required <= set(value) <= set(schema["properties"]):
             raise ContractError(f"{path}: missing or unknown fields")
         for key, child in schema["properties"].items():
-            _check(value[key], child, f"{path}.{key}")
+            if key in value:
+                _check(value[key], child, f"{path}.{key}")
     elif kind == "array":
         if not schema.get("minItems", 0) <= len(value) <= schema.get("maxItems", len(value)):
             raise ContractError(f"{path}: invalid array length")
@@ -141,7 +145,8 @@ def _decode(element, schema):
             raise ContractError("Mixed XML content is forbidden")
         if kind == "object":
             names = [c.tag for c in element]
-            if len(names) != len(set(names)) or set(names) != set(schema["properties"]):
+            required = set(schema.get("required", schema["properties"]))
+            if len(names) != len(set(names)) or not required <= set(names) <= set(schema["properties"]):
                 raise ContractError("Missing, duplicate or unknown XML fields")
             return {c.tag: _decode(c, schema["properties"][c.tag]) for c in element}
         if any(c.tag != "item" for c in element):

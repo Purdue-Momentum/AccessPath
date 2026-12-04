@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { apiGet, apiPatch, apiPost, originalUrl } from "../lib/api.js";
-import { COURSE_LABEL, NODE_KIND, NODE_STATE, fileTypeLabel, formatDateTime, formatTime } from "../lib/format.js";
+import { apiGet, apiPatch, apiPost, originalUrl, pageImageUrl } from "../lib/api.js";
+import { COURSE_LABEL, NODE_KIND, NODE_STATE, formatDateTime, formatTime } from "../lib/format.js";
 import { displayName, useSession } from "../lib/session.jsx";
 
 function CheckIcon() {
@@ -142,6 +142,42 @@ function NodeCard({ node, role, onChanged }) {
   );
 }
 
+// Pieces grouped by the page they came from, in reading order. Pieces without a page number
+// (e.g. from a Word file) are kept together in one group with page null.
+function groupByPage(nodes) {
+  const groups = [];
+  for (const n of nodes) {
+    const page = n.source_ref?.page ?? null;
+    const last = groups[groups.length - 1];
+    if (last && last.page === page) last.nodes.push(n);
+    else groups.push({ page, nodes: [n] });
+  }
+  return groups;
+}
+
+// One page of the original beside the pieces drafted from it (PIPELINE_REWORK.md R1).
+function PageGroup({ docId, page, total, children }) {
+  const [missing, setMissing] = useState(false);
+  return (
+    <section aria-label={`Page ${page}`} className="grid grid-cols-5 gap-5 items-start">
+      <div className="col-span-2 sticky top-4">
+        <div className="rounded-xl border border-gray-200 bg-white p-3">
+          <h2 className="text-xs font-semibold text-gray-700 mb-2">Page {page}{total ? ` of ${total}` : ""} of the original</h2>
+          {missing ? (
+            <p className="text-xs text-gray-500">No picture of this page. Open the original file to compare.</p>
+          ) : (
+            <a href={pageImageUrl(docId, page)} target="_blank" rel="noreferrer" title="Open this page full size">
+              <img src={pageImageUrl(docId, page)} alt={`Page ${page} of the original file, for comparing with the pieces beside it.`}
+                loading="lazy" onError={() => setMissing(true)} className="w-full rounded border border-gray-200" />
+            </a>
+          )}
+        </div>
+      </div>
+      <div className="col-span-3 flex flex-col gap-4">{children}</div>
+    </section>
+  );
+}
+
 function LectureContext({ classId, lecture, onSaved }) {
   const [text, setText] = useState(lecture.ta_context || "");
   const [state, setState] = useState(null);
@@ -235,7 +271,14 @@ export default function ReviewEditor() {
   const waitingForProf = nodes.filter((n) => n.state === "prof_review");
   const done = nodes.filter((n) => n.state === "approved" || n.state === "exported").length;
   const allApproved = nodes.length > 0 && done === nodes.length;
-  const isPdf = fileTypeLabel(doc.filename) === "PDF";
+  // Decide from the type sniffed from the file's bytes, never the filename: an HTML file
+  // renamed .pdf must not be embedded (PIPELINE_REWORK.md item S1).
+  const isPdf = doc.detected_type === "application/pdf";
+  // Page pictures are rendered for PDFs at upload; every piece from one carries its page number.
+  const groups = groupByPage(nodes);
+  const byPage = isPdf && nodes.length > 0 && groups.every((g) => g.page != null);
+  const pageCount = Math.max(0, ...nodes.map((n) => n.source_ref?.page || 0));
+  const card = (n) => <NodeCard key={`${n.id}-${n.current_version?.id}-${n.state}`} node={n} role={role} onChanged={refreshAndPoll} />;
 
   const bulkApprove = async () => {
     setBulkBusy(true);
@@ -298,35 +341,42 @@ export default function ReviewEditor() {
           ) : null}
         </div>
 
-        {/* Original vs pieces */}
+        {/* Original file and AI context */}
         <div className="mt-5 grid grid-cols-5 gap-5 items-start">
-          <div className="col-span-2 flex flex-col gap-5 sticky top-4">
-            <div className="rounded-xl border border-gray-200 bg-white p-5">
-              <div className="flex items-center justify-between mb-3">
-                <h2 className="text-sm font-semibold text-gray-900">Original file</h2>
-                <a href={originalUrl(doc.id)} target="_blank" rel="noreferrer" className="text-xs text-blue-700 hover:underline">Open in new tab ↗</a>
-              </div>
-              {isPdf ? (
-                <iframe title={`Original: ${doc.filename}`} src={originalUrl(doc.id)} className="h-[32rem] w-full rounded-lg border border-gray-200" />
-              ) : (
-                <p className="text-sm text-gray-600">
-                  {doc.filename} can't be previewed here. <a href={originalUrl(doc.id, { download: true })} className="font-semibold text-blue-700 hover:underline">Download it</a> to compare.
-                </p>
-              )}
+          <div className="col-span-2 rounded-xl border border-gray-200 bg-white p-5">
+            <div className="flex items-center justify-between mb-2">
+              <h2 className="text-sm font-semibold text-gray-900">Original file</h2>
+              <a href={originalUrl(doc.id)} target="_blank" rel="noreferrer" className="text-xs text-blue-700 hover:underline">Open in new tab ↗</a>
             </div>
-            {lecture && <LectureContext classId={doc.class_id} lecture={lecture} />}
-          </div>
-
-          <div className="col-span-3 flex flex-col gap-4">
-            {nodes.length === 0 && (
-              <div className="rounded-xl border border-gray-200 bg-white p-6 text-sm text-gray-600">
-                {doc.pipeline_status === "processing"
-                  ? <>The AI is still drafting. <Link to={`/draft-progress/${doc.id}`} className="font-semibold text-blue-700 hover:underline">Track progress</Link></>
-                  : doc.pipeline_status === "failed" ? `Processing failed: ${doc.error}` : "The AI found nothing to review in this file."}
-              </div>
+            {byPage ? (
+              <p className="text-xs text-gray-500">Each page of {doc.filename} is shown below, next to the pieces the AI drafted from it.</p>
+            ) : isPdf ? (
+              <iframe title={`Original: ${doc.filename}`} src={originalUrl(doc.id)} className="h-[32rem] w-full rounded-lg border border-gray-200" />
+            ) : (
+              <p className="text-sm text-gray-600">
+                {doc.filename} can't be previewed here. <a href={originalUrl(doc.id, { download: true })} className="font-semibold text-blue-700 hover:underline">Download it</a> to compare.
+              </p>
             )}
-            {nodes.map((n) => <NodeCard key={`${n.id}-${n.current_version?.id}-${n.state}`} node={n} role={role} onChanged={refreshAndPoll} />)}
           </div>
+          <div className="col-span-3">{lecture && <LectureContext classId={doc.class_id} lecture={lecture} />}</div>
+        </div>
+
+        {/* Pieces, page by page beside the page they came from */}
+        <div className="mt-5 flex flex-col gap-8">
+          {nodes.length === 0 && (
+            <div className="rounded-xl border border-gray-200 bg-white p-6 text-sm text-gray-600">
+              {doc.pipeline_status === "processing"
+                ? <>The AI is still drafting. <Link to={`/draft-progress/${doc.id}`} className="font-semibold text-blue-700 hover:underline">Track progress</Link></>
+                : doc.pipeline_status === "failed" ? `Processing failed: ${doc.error}` : "The AI found nothing to review in this file."}
+            </div>
+          )}
+          {byPage
+            ? groups.map((g) => (
+                <PageGroup key={`page-${g.page}-${g.nodes[0].id}`} docId={doc.id} page={g.page} total={pageCount}>
+                  {g.nodes.map(card)}
+                </PageGroup>
+              ))
+            : <div className="flex flex-col gap-4">{nodes.map(card)}</div>}
         </div>
       </div>
 

@@ -79,7 +79,7 @@ without conversion or whitespace trimming. JSON strings must contain legal XML
 | equation | LaTeX source, without display delimiters | empty object |
 | image | Short alt text | long_description: nonempty string |
 | graph | Short alt text | long_description: nonempty string |
-| table | Caption | headers: nonempty array of nonempty strings; rows: arrays of strings |
+| table | Caption | headers: nonempty array of nonempty strings; rows: arrays of strings; summary (optional): plain-words description |
 | audio — proposal only | Recording title/summary | transcript: nonempty untimed text |
 | video — proposal only | Clip title/summary | transcript and visual_description: nonempty untimed text |
 
