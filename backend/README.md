@@ -8,7 +8,7 @@ private S3 bucket with a folder per class.
 
 ## Run it
 
-### Option 1. Without Docker (fastest)
+clear### Option 1. Without Docker (fastest)
 
 Uses a local SQLite file instead of Postgres. Fine for working on models, endpoints and tests.
 You need Python 3.12. The first install takes a few minutes because the file conversion tools are large.

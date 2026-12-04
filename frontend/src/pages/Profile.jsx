@@ -118,13 +118,15 @@ export default function Profile() {
   const { user, classes, refresh } = useSession();
   const [fullName, setFullName] = useState(user?.name || "");
   const [subject, setSubject] = useState(user?.onboarding_subject || "");
-  const [role, setRole] = useState(user?.onboarding_role || "teach"); // "teach" | "assist"
   const [savedFlash, setSavedFlash] = useState(false);
   const [profileError, setProfileError] = useState(null);
 
   const [newName, setNewName] = useState("");
   const [newCode, setNewCode] = useState("");
-  const [newTerm, setNewTerm] = useState("");
+  const [termSeason, setTermSeason] = useState("Spring");
+  const currentYear = new Date().getFullYear();
+  const termYears = Array.from({ length: 5 }, (_, i) => currentYear + i);
+  const [termYear, setTermYear] = useState(String(currentYear));
   const [createError, setCreateError] = useState(null);
   const [creating, setCreating] = useState(false);
   const [managing, setManaging] = useState(null);
@@ -132,7 +134,7 @@ export default function Profile() {
   const handleSaveProfile = async () => {
     setProfileError(null);
     try {
-      await apiPost("/onboarding", { name: fullName.trim(), onboarding_subject: subject.trim(), onboarding_role: role });
+      await apiPost("/onboarding", { name: fullName.trim(), onboarding_subject: subject.trim(), onboarding_role: user?.onboarding_role || "teach" });
       await refresh();
       setSavedFlash(true);
       setTimeout(() => setSavedFlash(false), 1800);
@@ -146,10 +148,11 @@ export default function Profile() {
     setCreating(true);
     setCreateError(null);
     try {
-      await apiPost("/classes", { name: newName.trim(), course_code: newCode.trim(), term: newTerm.trim() });
+      await apiPost("/classes", { name: newName.trim(), course_code: newCode.trim(), term: `${termSeason} ${termYear}` });
       setNewName("");
       setNewCode("");
-      setNewTerm("");
+      setTermSeason("Spring");
+      setTermYear(String(currentYear));
       await refresh();
     } catch (err) {
       setCreateError(err.message);
@@ -187,25 +190,8 @@ export default function Profile() {
           </div>
         </div>
 
-        <span className="block text-sm font-medium text-gray-700 mb-1.5" id="role-label">Your role</span>
         <div className="flex items-center justify-between">
-          <div>
-            <div className="flex gap-2" role="group" aria-labelledby="role-label">
-              {[["teach", "Professor / Instructor"], ["assist", "Teaching assistant (TA)"]].map(([value, label]) => (
-                <button
-                  key={value}
-                  onClick={() => setRole(value)}
-                  aria-pressed={role === value}
-                  className={`rounded-lg border px-4 py-2 text-sm font-medium transition-colors ${
-                    role === value ? "border-blue-500 bg-blue-50 text-blue-700" : "border-gray-300 text-gray-700 hover:bg-gray-50"
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-            <p className="text-xs text-gray-400 mt-2">What you can do in each course is set by that course, shown below.</p>
-          </div>
+          <p className="text-xs text-gray-400">Your permissions in each course are set by that course's professor.</p>
           <button
             onClick={handleSaveProfile}
             className="rounded-lg bg-blue-900 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-800 transition-colors"
@@ -254,8 +240,33 @@ export default function Profile() {
           <label htmlFor="new-course-code" className="block text-sm font-medium text-gray-700 mb-1.5">Course code</label>
           <input id="new-course-code" value={newCode} onChange={(e) => setNewCode(e.target.value)} placeholder="e.g. BIOL 21000" className={`${inputCls} mb-4`} />
 
-          <label htmlFor="new-course-term" className="block text-sm font-medium text-gray-700 mb-1.5">Term</label>
-          <input id="new-course-term" value={newTerm} onChange={(e) => setNewTerm(e.target.value)} placeholder="e.g. Spring 2027" className={`${inputCls} mb-4`} />
+          <label htmlFor="new-course-term-season" className="block text-sm font-medium text-gray-700 mb-1.5">Term</label>
+          <div className="flex gap-3 mb-4">
+            <div className="relative w-1/2">
+              <label htmlFor="new-course-term-season" className="sr-only">Season</label>
+              <select
+                id="new-course-term-season"
+                value={termSeason}
+                onChange={(e) => setTermSeason(e.target.value)}
+                className="w-full appearance-none rounded-lg border border-gray-300 px-3 py-2.5 text-sm text-gray-900 bg-white pr-8 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+              >
+                {["Spring", "Summer", "Fall", "Winter"].map((s) => <option key={s} value={s}>{s}</option>)}
+              </select>
+              <svg className="pointer-events-none absolute right-3 top-3.5 text-gray-400" width="14" height="14" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" /></svg>
+            </div>
+            <div className="relative w-1/2">
+              <label htmlFor="new-course-term-year" className="sr-only">Year</label>
+              <select
+                id="new-course-term-year"
+                value={termYear}
+                onChange={(e) => setTermYear(e.target.value)}
+                className="w-full appearance-none rounded-lg border border-gray-300 px-3 py-2.5 text-sm text-gray-900 bg-white pr-8 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+              >
+                {termYears.map((y) => <option key={y} value={y}>{y}</option>)}
+              </select>
+              <svg className="pointer-events-none absolute right-3 top-3.5 text-gray-400" width="14" height="14" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" /></svg>
+            </div>
+          </div>
 
           {createError && <p role="alert" className="mb-2 text-sm text-red-600">{createError}</p>}
           <button
