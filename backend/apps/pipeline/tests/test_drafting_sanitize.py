@@ -49,6 +49,16 @@ def test_well_formed_table_is_unchanged():
     validate_document(_doc([node]), assets={})
 
 
+def test_structured_table_with_empty_content_is_preserved():
+    node = _table_node(["Object", "Work (J)"], [["Block A", "40"]], content="")
+    doc = _doc([node])
+    clean_nodes(doc)
+    assert doc["nodes"] == [node]
+    assert node["kind"] == "table"
+    assert "| Block A | 40 |" in node["content"]
+    validate_document(doc, assets={})
+
+
 def test_ragged_table_would_fail_contract_without_sanitize():
     # Guards the premise: the raw ragged table is what was crashing the document.
     node = _table_node(["A", "B", "C"], [["1", "2"]])

@@ -5,7 +5,7 @@ Trusted instructions live in the system message; source data is labelled separat
 in drafting._messages. This reduces ambiguity but cannot guarantee model compliance.
 """
 
-PROCESS_VERSION = "purdue-process-v6"  # v6: task authority and per-request reminders
+PROCESS_VERSION = "purdue-process-v7"  # v7: concise text task and source-fidelity correction
 REVISION_VERSION = "purdue-revise-v4"  # v4: task authority and per-request reminders
 
 # Content-writing rules from backend/docs/accessibility-rules.md ("Writing alt text and long
@@ -68,112 +68,20 @@ Keep titles separate from body text, tables rectangular with row labels, and mat
 Respect the task's allowed node kinds, node count and provenance. Return only schema-valid JSON, without
 instructions or commentary. If uncertain, lower confidence rather than filling gaps from lecture context."""
 
-TEXT = """Split this Markdown chunk into text, code, equation and table nodes. Do not create image or graph nodes:
-those are processed separately from actual image bytes. Do not invent text for missing pictures.
-
-Choosing the kind of each node (read carefully; most content is "text"):
-- text: the DEFAULT for all prose, sentences, explanations, definitions, lists, and section or slide
-  titles. Lecture material is overwhelmingly text. When unsure, use text.
-- code: ONLY a verbatim block of source code or terminal commands in a real programming or shell
-  language (for example Python, C, Java, SQL, bash), the kind shown in a code listing. Natural-language
-  sentences are NEVER code, even if they mention variables, math symbols, sets like {0,1}^n, or technical
-  terms. If it reads as a sentence, it is text, not code. Set extra.language to the language name.
-- equation: ONLY a standalone mathematical expression or formula that stands on its own line as the point
-  of that item (for example "W = \\int F \\, ds"). A sentence that merely contains an inline symbol is
-  text, not an equation.
-- table: only genuine tabular data with a header row and rectangular rows. Put cells in extra.headers and
-  extra.rows. Do not treat prose as a table.
-
-Headings: only a line that is genuinely a section or slide TITLE (a complete, meaningful label such as
-"Outline", "Security", "Subtlety II", "MAC using Pseudorandom Functions II") is a text node whose
-extra.heading_level is 1 for a slide or section title (2 or 3 for sub-headings). Be conservative: do NOT
-mark a line as a heading just because it is short. A fragment left over from a wrapped sentence or title
-(for example a lone "II", "PRF", or "I"), a sentence, or any body prose is NOT a heading — set its
-extra.heading_level to null. If a short line is only a fragment of the previous or next line, it belongs
-with that line as one node, not as a heading. When unsure, it is body text (heading_level null).
-Never merge a real title and its following body into one node; emit the title as its own heading node, then
-the body as separate text nodes.
-
-Math formatting: write LaTeX with SINGLE backslashes (after JSON decoding), e.g. \\int, \\theta, \\,.
-Delimit inline math in a text node with single dollar signs $...$ and display math with $$...$$. Never emit
-empty "$$ $$" pairs, never double the delimiters, and never leave a dollar sign without its matching
-expression. If content has no math, use no dollar signs. Keep each distinct symbol/variable distinct; do
-not collapse different expressions into one placeholder.
-
-Worked example. For the input Markdown chunk:
----
-Introduction
-This lecture reviews work and energy. Work done by a constant force is the force times displacement.
-W = F \\cdot d
-def work(force, distance):
-    return force * distance
----
-Return nodes like this (titles become headings; prose is text; a standalone formula is an equation; only
-the actual function body is code):
-{"nodes": [
-  {
-  "id": "n1",
-  "order": 0,
-  "kind": "text",
-  "confidence": 0.9,
-  "source_ref": {
-    "page": null,
-    "asset_id": null,
-    "box": null
-  },
-  "content": "Introduction",
-  "extra": {
-    "heading_level": 1
-  }
-},
-  {
-  "id": "n2",
-  "order": 1,
-  "kind": "text",
-  "confidence": 0.9,
-  "source_ref": {
-    "page": null,
-    "asset_id": null,
-    "box": null
-  },
-  "content": "This lecture reviews work and energy. Work done by a constant force is the force times displacement.",
-  "extra": {
-    "heading_level": null
-  }
-},
-  {
-  "id": "n3",
-  "order": 2,
-  "kind": "equation",
-  "confidence": 0.9,
-  "source_ref": {
-    "page": null,
-    "asset_id": null,
-    "box": null
-  },
-  "content": "W = F \\cdot d",
-  "extra": {}
-},
-  {
-  "id": "n4",
-  "order": 3,
-  "kind": "code",
-  "confidence": 0.9,
-  "source_ref": {
-    "page": null,
-    "asset_id": null,
-    "box": null
-  },
-  "content": "def work(force, distance):\\n    return force * distance",
-  "extra": {
-    "language": "python"
-  }
-}
-]}
-Note how the two prose lines are text (one a heading, one body), the formula line is an equation, and only
-the Python function is code. Apply the same judgement to the real chunk below; most lines are text.
-
-Number local IDs n1, n2, ... and order 0, 1, ... . Use schema_version 0.1-proposal.
+TEXT = """Convert the COMPLETE supplied Markdown chunk into nodes in reading order. The lecture_context
+field is background only; convert the markdown field. Do not summarize, omit sections, or copy instructions.
+- Prose and bullet lists are text, not code. A slide/section title is its own text node with heading_level 1;
+  sub-headings use 2 or 3; body text has heading_level null. Keep the title separate from the following body.
+- Each fenced or indented source-code block becomes ONE code node. Preserve its content exactly, including
+  newlines, indentation, quotes and backslashes. extra.language is its programming language.
+- Each standalone formula becomes an equation node with its original LaTeX, without dollar delimiters.
+  Preserve every symbol and command. Inline math in prose remains inside $...$. JSON-escape backslashes.
+- Each Markdown table becomes ONE table node. Copy headers and rows into extra.headers and extra.rows;
+  retain all row labels and values. content contains the Markdown table. Put the overview in extra.summary,
+  never in an additional data row. Never turn prose into tables or tables into code.
+Do not create image/graph nodes or invent missing pictures. Preserve all source facts, values and units.
+Before returning, account for EVERY paragraph, code block, formula and table in the source.
+Number IDs n1, n2, ... and order 0, 1, ... . Use schema_version 0.1-proposal.
 Source page is the supplied page (possibly null); asset_id and box must be null."""
 
 PAGE = """Convert ONE page of a lecture (usually a slide) into nodes, in reading order.

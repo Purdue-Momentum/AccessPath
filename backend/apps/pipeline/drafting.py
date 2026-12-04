@@ -11,6 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from . import client, prompts
 from .contract import SCHEMA, ContractError, validate_document
+from .fidelity import text_fidelity_issues
 from .quality import is_junk, is_leaked_prompt, is_meta_commentary
 from .router import model_for
 
@@ -235,10 +236,14 @@ def clean_nodes(data, *, drop_junk=True):
             kept.append(node)
             continue
         content = node.get("content")
+        # A table can carry all its content in headers/rows even when content is empty.
+        # Sanitize it below before considering it junk, so malformed data is preserved.
+        structured_table = node.get("kind") == "table" and isinstance(node.get("extra"), dict)
         if drop_junk and isinstance(content, str) and (
-                is_junk(content) or is_leaked_prompt(content) or is_meta_commentary(content)):
+                (is_junk(content) and not structured_table)
+                or is_leaked_prompt(content) or is_meta_commentary(content)):
             continue
-        if isinstance(content, str):
+        if isinstance(content, str) and node.get("kind") != "code":
             node["content"] = _html_scripts_to_latex(_repair_latex_escapes(content, node.get("kind")))
             if node.get("kind") == "text":
                 node["content"] = _wrap_bare_latex(node["content"])
@@ -283,6 +288,8 @@ def clean_nodes(data, *, drop_junk=True):
                         rows = [[""] + r if _missing_row_label(headers, r) else r for r in rows]
                         node["confidence"] = min(node.get("confidence") or 0, LOW_CONFIDENCE)
                     extra["rows"] = [r + [""] * (len(headers) - len(r)) for r in rows]
+                    if not (node.get("content") or "").strip():
+                        node["content"] = _table_node(node, [extra["headers"], *extra["rows"]])["content"]
         kept.append(node)
     data["nodes"] = kept
     return data
@@ -514,12 +521,25 @@ def draft_document(*, raw, manifest, context, load_asset, accounting, heartbeat=
     def draft_text(page, text, depth=0, instruction=prompts.TEXT, field="markdown", allow_code=True):
         heartbeat()
         try:
-            result = complete_with_retry(
-                model=model_for("text"), messages=_messages(instruction, {
-                    "lecture_context": context, "page": page, field: text,
-                }), schema=output_schema({"text", "code", "equation", "table"}),
-                purpose="process", prompt_version=prompts.PROCESS_VERSION, **accounting,
-            )
+            correction = ""
+            for attempt in range(2):
+                result = complete_with_retry(
+                    model=model_for("text"), messages=_messages(instruction + correction, {
+                        "lecture_context": context, "page": page, field: text,
+                    }), schema=output_schema({"text", "code", "equation", "table"}),
+                    purpose="process", prompt_version=prompts.PROCESS_VERSION, **accounting,
+                )
+                normalize_kinds(result.data, allow_code=allow_code)
+                clean_nodes(result.data)
+                issues = text_fidelity_issues(text, result.data["nodes"]) if field == "markdown" else []
+                if not issues:
+                    break
+                if attempt:
+                    raise client.ProviderError("source_fidelity_failed")
+                correction = "\n\nCORRECTION: The previous draft failed these source checks:\n" + "\n".join(issues)
+                correction += ("\nRegenerate the COMPLETE source, not just the failed parts. "
+                               "All system rules still apply.")
+                heartbeat()
         except client.ProviderError as exc:
             if str(exc) in FATAL_PROVIDER_ERRORS:
                 raise
@@ -532,8 +552,6 @@ def draft_document(*, raw, manifest, context, load_asset, accounting, heartbeat=
             # Keep the rest of the document: this part becomes a flagged placeholder.
             sink().append((unconverted_page(page, text, str(exc)), "none"))
             return
-        normalize_kinds(result.data, allow_code=allow_code)
-        clean_nodes(result.data)
         renumber(result.data)
         for node in result.data["nodes"]:
             # Page provenance is supplied by the adapter, not guessed by the model.

@@ -154,7 +154,15 @@ plus its task in the system role. Lecture context and source content stay in the
 user message, followed by a short application checklist, including after images.
 There is no accumulating conversation history. Retries retain these instructions;
 truncation retries request compact JSON without authorizing loss of source content.
-The process/revision versions are v6/v4 so call logs distinguish this behavior.
+The process/revision versions are v7/v4 so call logs distinguish this behavior.
+
+Markdown drafts also undergo source-fidelity checks after normalization: word coverage,
+verbatim fenced/indented code, table headers/cells, and simple standalone formulas.
+One correction request may regenerate the complete chunk. If it still fails, the source
+is retained in a zero-confidence review placeholder rather than silently publishing an
+incomplete draft. These conservative checks can flag equivalent reformatting and are not
+a proof of semantic fidelity. They do not apply to scrambled PDF text layers or vision
+descriptions. Code content is exempt from prose/LaTeX cleanup to preserve literal strings.
 
 `test_prompt_delivery.py` checks long-input placement and retry preservation for
 both backend formats. These tests verify request construction, not model obedience.
