@@ -146,6 +146,21 @@ inference. D remains responsible for authorization at its completion entry point
 
 ## Testing and live smoke check
 
+### Prompt delivery
+
+`prompts.py` is the imported, versioned source of truth (files such as `prompts 2.py`
+are not imported). Each page, text chunk, image and revision gets fresh system rules
+plus its task in the system role. Lecture context and source content stay in the
+user message, followed by a short application checklist, including after images.
+There is no accumulating conversation history. Retries retain these instructions;
+truncation retries request compact JSON without authorizing loss of source content.
+The process/revision versions are v6/v4 so call logs distinguish this behavior.
+
+`test_prompt_delivery.py` checks long-input placement and retry preservation for
+both backend formats. These tests verify request construction, not model obedience.
+Before claiming improved accessibility quality, compare real outputs on long pages,
+tables, equations and diagrams against the same sources and fairness rubric.
+
 ```sh
 pytest apps/pipeline/tests -q
 ruff check apps/pipeline

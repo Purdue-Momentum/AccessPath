@@ -93,9 +93,10 @@ DEFAULT_MAX_TOKENS = 32768
 # and hoping it happens to fit. This instruction is appended as an extra system message.
 COMPACT_INSTRUCTION = (
     "Your previous response was cut off because it was too long. Produce the same "
-    "structured result but more compactly: keep every required node and field, but make "
-    "text, descriptions and transcripts concise and avoid redundant wording, so the "
-    "complete JSON fits within the output limit. Do not drop nodes or omit required fields."
+    "structured result with compact JSON formatting and no unnecessary whitespace. "
+    "All original system and task rules still apply. Preserve source text, code, equations, "
+    "labels, values, units and required descriptions; do not summarize or shorten source content. "
+    "Do not drop nodes or omit required fields to fit the output limit."
 )
 
 
