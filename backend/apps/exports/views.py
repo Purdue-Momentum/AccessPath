@@ -97,5 +97,10 @@ class ExportFile(APIView):
         # Previewed in an <iframe> on our own pages; still refuses framing by other sites.
         response["X-Frame-Options"] = "SAMEORIGIN"
         # The export is our own generated HTML, but keep it from running scripts if opened directly.
-        response["Content-Security-Policy"] = "script-src 'none'; object-src 'none'"
+        # Our own generated HTML, but it contains text from uploads: no scripts, no plugins,
+        # and `sandbox` as a second lock (PIPELINE_REWORK.md item S1).
+        response["Content-Security-Policy"] = (
+            "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; "
+            "frame-ancestors 'self'; sandbox"
+        )
         return response

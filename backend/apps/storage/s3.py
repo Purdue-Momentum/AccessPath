@@ -48,6 +48,11 @@ def put_bytes(key: str, data: bytes, content_type: str = "application/octet-stre
     _client().put_object(Bucket=settings.S3_BUCKET, Key=key, Body=data, ContentType=content_type)
 
 
+def put_fileobj(key: str, fileobj, content_type: str = "application/octet-stream") -> None:
+    """Stream a file-like object to S3 in parts, without reading it all into memory."""
+    _client().upload_fileobj(fileobj, settings.S3_BUCKET, key, ExtraArgs={"ContentType": content_type})
+
+
 class MissingObject(LookupError):
     """The key isn't in the bucket (e.g. seed_demo rows that have no real file)."""
 

@@ -97,6 +97,11 @@ export function uploadFiles(classId, lectureId, files) {
 }
 
 /** URL of the original uploaded file (opens inline; download=true saves it). */
+// The picture of one page of the original, rendered at upload (PIPELINE_REWORK.md R1).
+export function pageImageUrl(documentId, page) {
+  return `${API_BASE}/documents/${documentId}/pages/${page}`;
+}
+
 export function originalUrl(documentId, { download = false } = {}) {
   return `${API_BASE}/documents/${documentId}/original${download ? "?download=1" : ""}`;
 }

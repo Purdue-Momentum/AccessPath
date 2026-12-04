@@ -47,7 +47,49 @@ const STAGES = [
   { stage: "process", label: "AI draft of accessible text, equations & descriptions" },
 ];
 
+// Plain-language reasons for a failed draft. The file itself is only the problem
+// when the convert or extract stage failed; an AI-stage failure is not about the file type.
+const AI_ERRORS = {
+  missing_genai_api_key: "The AI isn't set up: add the Purdue GenAI key to backend/.env and restart the backend.",
+  incomplete_generation: "The AI's reply was cut off before it finished this file.",
+  invalid_document_contract: "The AI returned content in a shape AccessPath couldn't use.",
+  invalid_structured_output: "The AI returned content in a shape AccessPath couldn't use.",
+  attempts_exhausted: "The AI service didn't respond after several tries.",
+};
+
+function failureExplanation(status) {
+  const failedStage = status.jobs.find((j) => j.status === "failed")?.stage;
+  const code = (status.error || "").trim();
+  if (failedStage === "convert" || failedStage === "extract") {
+    return {
+      title: "We couldn't read this file.",
+      advice: "Check that it opens on your computer and is a PDF, Word (.docx), PowerPoint (.pptx) or image, then try again.",
+    };
+  }
+  return {
+    title: AI_ERRORS[code] || "The AI couldn't finish drafting this file.",
+    advice: "Your file is fine and was saved. This is usually temporary.",
+  };
+}
+
 const STATUS_WORD = { queued: "Waiting", running: "In progress", succeeded: "Done", failed: "Failed" };
+
+// "about 2 min left" from the backend's rough estimate (PIPELINE_REWORK.md P1).
+function timeLeft(seconds) {
+  if (seconds == null) return "working out time left…";
+  if (seconds < 45) return "less than a minute left";
+  const minutes = Math.round(seconds / 60);
+  return `about ${minutes} min left`;
+}
+
+// What the AI is working through: pages of a PDF (or a PowerPoint converted to one), parts otherwise.
+function aiProgressLine(ai, doc) {
+  if (!ai) return null;
+  const unit = doc?.detected_type === "application/pdf" ? "page" : "part";
+  if (ai.done === 0) return `Starting on ${ai.total} ${unit}${ai.total === 1 ? "" : "s"}…`;
+  // Pages run in parallel and finish out of order, so this is a count, not "page 4".
+  return `${ai.done} of ${ai.total} ${unit}s done · ${timeLeft(ai.seconds_left)}`;
+}
 
 export default function DraftProgress() {
   const { id } = useParams();
@@ -69,6 +111,8 @@ export default function DraftProgress() {
         setEvents(a);
         setError(null);
         if (!s.done) timer = setTimeout(poll, 2000);
+        // The piece count only exists once the AI finishes, so load the document again then.
+        else apiGet(`/documents/${id}`).then((d) => { if (!cancelled) setDoc(d); }).catch(() => {});
       } catch (err) {
         if (cancelled) return;
         setError(err.status === 404 ? "This document doesn't exist or isn't in your courses." : err.message);
@@ -130,7 +174,10 @@ export default function DraftProgress() {
                         {label}
                       </div>
                       <div className="text-xs text-gray-500">
-                        {STATUS_WORD[st]}{job?.finished_at ? ` · ${formatTime(job.finished_at)}` : ""}
+                        {stage === "process" && st === "running" && status.ai
+                          ? aiProgressLine(status.ai, doc)
+                          : STATUS_WORD[st]}
+                        {job?.finished_at ? ` · ${formatTime(job.finished_at)}` : ""}
                         {job?.error ? ` · ${job.error}` : ""}
                       </div>
                     </div>
@@ -156,10 +203,12 @@ export default function DraftProgress() {
           {failed && (
             <div className="rounded-xl border border-red-200 bg-red-50 p-6" role="alert">
               <h2 className="font-semibold text-gray-900">What went wrong</h2>
-              <p className="text-sm text-red-700 mt-1 whitespace-pre-line">{status.error || "Processing failed."}</p>
+              <p className="text-sm text-red-700 mt-1">{failureExplanation(status).title}</p>
               <p className="text-xs text-gray-600 mt-3">
-                Check that the file opens on your computer and is a PDF, Word (.docx), PowerPoint (.pptx) or image, then <Link to="/upload" className="font-semibold text-blue-700 hover:underline">upload it again</Link>.
+                {failureExplanation(status).advice}{" "}
+                <Link to="/upload" className="font-semibold text-blue-700 hover:underline">Upload it again</Link>
               </p>
+              {status.error && <p className="mt-2 text-xs text-gray-400">Technical detail: {status.error.split("\n")[0]}</p>}
             </div>
           )}
         </div>

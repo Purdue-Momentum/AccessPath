@@ -4,7 +4,7 @@ import { apiGet, uploadFiles } from "../lib/api.js";
 
 // File types the backend can convert (see backend/apps/uploads/tasks.py).
 const ACCEPTED = ".pdf,.docx,.pptx,.png,.jpg,.jpeg,.gif,.webp";
-const MAX_BYTES = 250 * 1024 * 1024;
+const MAX_BYTES = 200 * 1024 * 1024; // matches backend MAX_UPLOAD_BYTES
 
 function UploadAreaIcon() {
   return (
@@ -96,7 +96,7 @@ export default function Upload() {
     if (!lecture) return setUploadError("Choose a lecture.");
     if (!files.length) return setUploadError("Add at least one file.");
     const tooBig = files.find((f) => f.size > MAX_BYTES);
-    if (tooBig) return setUploadError(`${tooBig.name} is larger than 250 MB.`);
+    if (tooBig) return setUploadError(`${tooBig.name} is larger than 200 MB.`);
 
     setUploading(true);
     try {
@@ -204,7 +204,7 @@ export default function Upload() {
             {files.length ? "Add more files" : "Upload File Here"}
           </p>
         </div>
-        <p className="text-xs text-gray-500 -mt-3">Accepted file types: .pdf, .docx, .pptx, images · Maximum 250 MB each</p>
+        <p className="text-xs text-gray-500 -mt-3">Accepted file types: .pdf, .docx, .pptx, images · Maximum 200 MB each</p>
 
         {files.length > 0 && (
           <ul className="-mt-2 flex flex-col gap-1.5">

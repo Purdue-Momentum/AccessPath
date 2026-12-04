@@ -104,3 +104,68 @@ class ContractTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# ---- cleaning the model's tables (PIPELINE_REWORK.md A4) ----
+
+def _table_doc(headers, rows, content="A table.", confidence=0.8):
+    return {"schema_version": "0.1-proposal", "nodes": [{
+        "id": "n1", "order": 0, "kind": "table", "confidence": confidence,
+        "source_ref": {"page": None, "asset_id": None, "box": None},
+        "content": content, "extra": {"headers": headers, "rows": rows},
+    }]}
+
+
+def test_header_less_table_becomes_low_confidence_text_never_promoted():
+    from apps.pipeline.contract import validate_document
+    from apps.pipeline.drafting import LOW_CONFIDENCE, clean_nodes
+
+    # What MarkItDown produced from slide bullets: a sentence chopped into cells.
+    doc = clean_nodes(_table_doc([], [["Earlier,", "we have seen how", "to generate"], ["number", "", ""]],
+                                 content="Earlier, we have seen how to generate a random n-bit prime number"))
+    node = doc["nodes"][0]
+    assert node["kind"] == "text" and node["extra"] == {"heading_level": None}
+    assert node["content"].startswith("Earlier, we have seen how")
+    assert node["confidence"] == LOW_CONFIDENCE
+    validate_document(doc, assets={})
+
+
+def test_separator_rows_dropped_short_rows_padded_blank_headers_named():
+    from apps.pipeline.contract import validate_document
+    from apps.pipeline.drafting import clean_nodes
+
+    doc = clean_nodes(_table_doc(["x", "", "x^2"], [["---", "---", "---"], ["2", "4"], ["3", "x", "9"]]))
+    extra = doc["nodes"][0]["extra"]
+    assert extra["headers"] == ["x", "Column 2", "x^2"]
+    assert extra["rows"] == [["2", "4", ""], ["3", "x", "9"]]
+    validate_document(doc, assets={})
+
+
+def test_rows_wider_than_header_become_text():
+    from apps.pipeline.drafting import clean_nodes
+
+    doc = clean_nodes(_table_doc(["a"], [["1", "2", "3"]]))
+    assert doc["nodes"][0]["kind"] == "text"
+
+
+def test_clean_leaves_valid_tables_untouched():
+    from apps.pipeline.drafting import clean_nodes
+
+    doc = _table_doc(["Object", "Mass"], [["A", "2"]])
+    assert clean_nodes(copy.deepcopy(doc)) == doc
+
+
+def test_junk_and_leaked_instructions_are_dropped():
+    from apps.pipeline import prompts
+    from apps.pipeline.drafting import clean_nodes
+
+    def text(c):
+        return {"id": "n1", "order": 0, "kind": "text", "confidence": 1,
+                "source_ref": {"page": None, "asset_id": None, "box": None},
+                "content": c, "extra": {"heading_level": None}}
+
+    doc = {"schema_version": "0.1-proposal", "nodes": [
+        text("RSA Assumption"), text("“"), text("N"), text(prompts.TEXT.splitlines()[0]),
+        text('{"lecture_context": "", "page": null}'),
+    ]}
+    assert [n["content"] for n in clean_nodes(doc)["nodes"]] == ["RSA Assumption"]

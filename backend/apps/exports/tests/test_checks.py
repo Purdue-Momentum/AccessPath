@@ -90,3 +90,51 @@ def test_every_kind_in_pipeline_format_0_1_passes():
                           load_asset=lambda key: png).html
     assert rules(page) == set()
     assert rules(page, "warning") == set()
+
+def test_heading_node_drops_markdown_marks():
+    page = render_lecture(title="Lecture 22", class_label="CS 355",
+                          nodes=[NodeContent("text", "# Recall", {"heading_level": 1})],
+                          load_asset=lambda key: b"").html
+    assert "<h2>Recall</h2>" in page
+    assert "# Recall" not in page
+
+
+def test_table_ignores_markdown_copy_and_repeated_header_row():
+    node = NodeContent("table", "| x | 1 |\n|---|---|\n| x^2 | 1 |",
+                       {"headers": ["x", "1"], "rows": [["x", "1"], ["x^2", "1"]]})
+    page = render_lecture(title="L", class_label="C", nodes=[node], load_asset=lambda key: b"").html
+    assert "| x |" not in page
+    assert page.count("<th") == 3  # x, 1 in the header row and x^2 as row header; repeated row dropped
+
+
+def test_table_summary_is_shown_and_linked_to_the_table():
+    node = NodeContent("table", "", {"headers": ["Name", "Score"], "rows": [["A", "1"]],
+                                     "summary": "Scores for each team; A won."})
+    result = render_lecture(title="L", class_label="C", nodes=[node], load_asset=lambda key: b"")
+    assert 'aria-describedby="table-1-summary"' in result.html
+    assert "About table 1:</span> Scores for each team; A won." in result.html
+    assert check_html(result.html) == []
+
+
+def test_table_without_summary_warns():
+    node = NodeContent("table", "", {"headers": ["Name", "Score"], "rows": [["A", "1"]]})
+    result = render_lecture(title="L", class_label="C", nodes=[node], load_asset=lambda key: b"")
+    assert any("no description" in w for w in result.warnings)
+
+
+def test_math_in_table_cells_without_dollars_becomes_mathml():
+    node = NodeContent("table", "", {"headers": ["x", "x^{2}"], "rows": [["2", "4"]], "summary": "s"})
+    page = render_lecture(title="L", class_label="C", nodes=[node], load_asset=lambda key: b"").html
+    assert "x^{2}</th>" not in page and "<math" in page
+    assert check_html(page) == []
+
+
+def test_wide_labelled_table_is_flipped_to_read_top_to_bottom():
+    header = ["x"] + [str(n) for n in range(1, 11)]
+    rows = [["x^{2}"] + [str(n * n) for n in range(1, 11)], ["x^{3}"] + [str(n ** 3) for n in range(1, 11)]]
+    node = NodeContent("table", "", {"headers": header, "rows": rows, "summary": "Powers of x."})
+    page = render_lecture(title="L", class_label="C", nodes=[node], load_asset=lambda key: b"").html
+    assert page.count('scope="col"') == 3  # x, x², x³
+    assert page.count('scope="row"') == 10  # one row per value of x
+    assert "rows are shown as columns" in page
+    assert check_html(page) == []

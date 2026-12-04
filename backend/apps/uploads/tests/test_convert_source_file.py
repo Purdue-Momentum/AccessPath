@@ -73,7 +73,7 @@ def test_upload_files_success(
   )
   assert extract_job.status == ProcessingJob.Status.SUCCEEDED
 
-  # One call for markdown, one for image
+  # One call for markdown, one for the rendered page (PIPELINE_REWORK.md C1)
   assert mock_put_bytes.call_count == 2
 
   parsed_document = ParsedDocument.objects.get(source_file=source_file)
@@ -82,8 +82,12 @@ def test_upload_files_success(
   assert parsed_document.markdown_s3_key.endswith("sample.md")
   assert len(parsed_document.assets) == 1
 
+  # PDFs now produce one page asset (picture + text) per page; the embedded image is part of
+  # the page picture rather than a separate asset, so it isn't described twice.
   asset = parsed_document.assets[0]
-  assert "key" in asset
-  assert asset["kind"] == "image"
+  assert "/pages/" in asset["key"] and asset["key"].endswith("page-1.png")
+  assert asset["kind"] == "page"
   assert asset["page"] == 1
-  assert asset["box"] == [100.0, 100.0, 200.0, 200.0]
+  assert asset["box"][:2] == [0.0, 0.0]
+  assert asset["visual"] is True  # it contains an image
+  assert isinstance(asset["text"], str)

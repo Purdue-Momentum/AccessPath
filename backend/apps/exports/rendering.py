@@ -103,6 +103,25 @@ def _strip_math_delimiters(latex: str) -> str:
     return latex
 
 
+_BARE_LATEX = re.compile(r"[\^_]\{|[\^_][A-Za-z0-9]|\\[A-Za-z]+")
+_PLAIN_NUMBER = re.compile(r"^[-+]?\d+([.,]\d+)?$")
+WIDE_TABLE_COLUMNS = 8
+
+
+def _is_wide_labelled(header: list[str], rows: list[list[str]]) -> bool:
+    """Many columns, few rows, every row labelled, and the column headings are values (1, 2, 4 ...)."""
+    if len(header) <= WIDE_TABLE_COLUMNS or not rows or len(header) < 2 * (len(rows) + 1):
+        return False
+    return all(row and str(row[0]).strip() for row in rows) and \
+        sum(bool(_PLAIN_NUMBER.match(str(h).strip())) for h in header[1:]) >= (len(header) - 1) * 0.8
+
+
+def _flip(header: list[str], rows: list[list[str]]) -> tuple[list[str], list[list[str]]]:
+    rows = [row + [""] * (len(header) - len(row)) for row in rows]
+    return [header[0]] + [row[0] for row in rows], [[header[j]] + [row[j] for row in rows]
+                                                    for j in range(1, len(header))]
+
+
 class _LectureRenderer:
     # Node.Kind value -> method name. Every kind in apps/review/models.py must appear here.
     KINDS = {"text": "text", "equation": "equation", "image": "figure", "graph": "figure",
@@ -137,7 +156,8 @@ class _LectureRenderer:
         level = node.extra.get("heading_level")
         if isinstance(level, int) and 1 <= level <= 6:
             # Pipeline format 0.1: the whole node is one heading.
-            heading = " ".join(node.content.split())
+            # Models sometimes keep the Markdown marks ("# Recall") in a heading node; drop them.
+            heading = re.sub(r"^#{1,6}\s+", "", " ".join(node.content.split()))
             if not heading:
                 raise ExportError("a heading is empty.")
             tag = f"h{self._heading_level(level)}"
@@ -198,6 +218,12 @@ class _LectureRenderer:
             header = [str(cell) for cell in node.extra["headers"]]
             rows = [[str(cell) for cell in row] for row in node.extra.get("rows") or []]
             caption_text = node.extra.get("caption") or node.content
+            if "|" in caption_text:
+                # The AI pipeline also puts a Markdown copy of the table in content. That is a
+                # duplicate of the cells, not a caption.
+                caption_text = node.extra.get("caption") or ""
+            # The AI sometimes repeats the header row as the first data row.
+            rows = [row for row in rows if [c.strip() for c in row] != [c.strip() for c in header]]
         else:
             # Original format: a Markdown pipe table in content.
             lines = [line for line in node.content.strip().splitlines() if line.strip()]
@@ -218,18 +244,36 @@ class _LectureRenderer:
         if caption_text:
             caption += " " + self._inline(caption_text)
         row_headers = bool(node.extra.get("row_headers"))
+        flipped = _is_wide_labelled(header, rows)
+        if flipped:
+            # A short, very wide table ("x | 1 | 2 | ... | 32" over a few labelled rows) reads badly on
+            # a screen and worse aloud. Each column becomes a row: "x = 2: x² = 4, x⁴ = 16".
+            header, rows = _flip(header, rows)
+            row_headers = True
+        summary = " ".join(str(node.extra.get("summary") or "").split())
+        if not summary:
+            self.warnings.append(f"Table {number} has no description. Say in words what it shows.")
+        summary_id = f"table-{number}-summary"
+        described = f' aria-describedby="{summary_id}"' if summary else ""
 
-        out = [f'<div class="table-wrap" role="region" aria-labelledby="{caption_id}" tabindex="0">',
-               "<table>", f'<caption id="{caption_id}">{caption}</caption>', "<thead>",
-               "<tr>" + "".join(f'<th scope="col">{self._inline(cell)}</th>' for cell in header) + "</tr>",
-               "</thead>", "<tbody>"]
+        out = []
+        if summary:
+            # The description was written about the original layout, so say it has been turned.
+            turned = (" Here the original's rows are shown as columns, one row per "
+                      f"{self._cell(header[0])} value.") if flipped else ""
+            out.append(f'<p class="table-summary" id="{summary_id}"><span class="table-summary-label">'
+                       f"About table {number}:</span> {self._inline(summary)}{turned}</p>")
+        out += [f'<div class="table-wrap" role="region" aria-labelledby="{caption_id}" tabindex="0">',
+                f"<table{described}>", f'<caption id="{caption_id}">{caption}</caption>', "<thead>",
+                "<tr>" + "".join(f'<th scope="col">{self._cell(cell)}</th>' for cell in header) + "</tr>",
+                "</thead>", "<tbody>"]
         for row in rows:
             row = row + [""] * (len(header) - len(row))
-            cells = [f'<th scope="row">{self._inline(cell)}</th>' if i == 0 and row_headers
-                     else f"<td>{self._inline(cell)}</td>" for i, cell in enumerate(row)]
+            cells = [f'<th scope="row">{self._cell(cell)}</th>' if i == 0 and row_headers
+                     else f"<td>{self._cell(cell)}</td>" for i, cell in enumerate(row)]
             out.append("<tr>" + "".join(cells) + "</tr>")
         out += ["</tbody>", "</table>", "</div>"]
-        sentences = self._table_sentences(number, header, rows)
+        sentences = self._table_sentences(number, header, rows, name_first_column=flipped)
         if sentences:
             out.append(sentences)
         return "\n".join(out)
@@ -269,15 +313,19 @@ class _LectureRenderer:
         return self.last_heading
 
 
-    def _table_sentences(self, number: int, header: list[str], rows: list[list[str]]) -> str:
+    def _table_sentences(self, number: int, header: list[str], rows: list[list[str]], *,
+                         name_first_column: bool = False) -> str:
         """Each row as a sentence, e.g. "Rope tension. Work (J): 60.0; Sign: Positive." Read-aloud tools read
-        tables cell by cell with no headers, so this gives them a version that makes sense. Closed by default."""
+        tables cell by cell with no headers, so this gives them a version that makes sense. Closed by default.
+        name_first_column: the first cells are bare values ("2"), so say which column they are ("x = 2")."""
         items = []
         for row in rows:
             row = row + [""] * (len(header) - len(row))
-            label = self._inline(row[0])
+            label = self._cell(row[0])
+            if name_first_column and label:
+                label = f"{self._cell(header[0])} = {label}"
             pairs = zip(header[1:], row[1:], strict=True)  # same length: the row was padded above
-            parts = [f"{self._inline(h)}: {self._inline(c)}" for h, c in pairs if c.strip()]
+            parts = [f"{self._cell(h)}: {self._cell(c)}" for h, c in pairs if c.strip()]
             if label or parts:
                 items.append(f"<li>{label}{'. ' if label and parts else ''}{'; '.join(parts)}.</li>")
         if not items:
@@ -285,6 +333,16 @@ class _LectureRenderer:
         return (f'<details class="table-words">\n<summary>Table {number} read as sentences</summary>\n<ul>\n'
                 + "\n".join(items) + "\n</ul>\n</details>")
 
+
+    def _cell(self, text: str) -> str:
+        """A table cell. Models often write math in cells without $ ("x^{2}"); show it as math."""
+        text = str(text).strip()
+        if "$" not in text and _BARE_LATEX.search(text) and len(text) <= 80:
+            try:
+                return mathml(text, display="inline")
+            except Exception:  # not LaTeX after all: show the characters
+                pass
+        return self._inline(text)
 
     def _inline(self, text: str) -> str:
         return self.md.renderInline(str(text)).strip()
