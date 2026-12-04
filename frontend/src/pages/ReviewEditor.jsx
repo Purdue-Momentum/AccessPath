@@ -4,6 +4,140 @@ import { apiGet, apiPatch, apiPost, originalUrl, pageImageUrl } from "../lib/api
 import { COURSE_LABEL, NODE_KIND, NODE_STATE, formatDateTime, formatTime } from "../lib/format.js";
 import { displayName, useSession } from "../lib/session.jsx";
 
+// Kinds a reviewer can always switch to (no image/media asset needed). image, graph,
+// audio and video are only offered when the node already carries an asset, because the
+// backend rejects changing to those without one (PATCH /nodes/:id/kind).
+const ASSET_FREE_KINDS = ["text", "code", "equation", "table"];
+const ASSET_KINDS = ["image", "graph", "audio", "video"];
+
+// First-pass editor for changing a node's kind. The frontend team can restyle/relocate this;
+// it maps 1:1 to the backend contract in docs/ (per-kind `extra` fields) so it just works.
+function ChangeTypeForm({ node, onDone, onCancel }) {
+  const hasAsset = Boolean(node.source_ref?.asset_key || node.source_ref?.asset_id);
+  const options = hasAsset ? [...ASSET_FREE_KINDS, ...ASSET_KINDS] : ASSET_FREE_KINDS;
+  const v = node.current_version;
+  const [kind, setKind] = useState(ASSET_FREE_KINDS.includes(node.kind) ? node.kind : "text");
+  const [content, setContent] = useState(v?.content || "");
+  const [language, setLanguage] = useState(v?.extra?.language || "python");
+  const [headingLevel, setHeadingLevel] = useState(v?.extra?.heading_level ?? "");
+  const [headers, setHeaders] = useState((v?.extra?.headers || []).join(", "));
+  const [rows, setRows] = useState((v?.extra?.rows || []).map((r) => r.join(" | ")).join("\n"));
+  const [longDesc, setLongDesc] = useState(v?.extra?.long_description || "");
+  const [transcript, setTranscript] = useState(v?.extra?.transcript || "");
+  const [visualDesc, setVisualDesc] = useState(v?.extra?.visual_description || "");
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+
+  // Build the `extra` object the backend requires for the chosen kind.
+  const buildExtra = () => {
+    if (kind === "text") return headingLevel === "" ? { heading_level: null } : { heading_level: Number(headingLevel) };
+    if (kind === "code") return { language: language.trim() };
+    if (kind === "equation") return {};
+    if (kind === "table") {
+      const hs = headers.split(",").map((h) => h.trim()).filter(Boolean);
+      const rs = rows.split("\n").map((line) => line.trim()).filter(Boolean)
+        .map((line) => line.split("|").map((c) => c.trim()));
+      return { headers: hs, rows: rs };
+    }
+    if (kind === "image" || kind === "graph") return { long_description: longDesc.trim() };
+    if (kind === "audio") return { transcript: transcript.trim() };
+    if (kind === "video") return { transcript: transcript.trim(), visual_description: visualDesc.trim() };
+    return {};
+  };
+
+  const submit = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await apiPatch(`/nodes/${node.id}/kind`, { kind, content, extra: buildExtra(), note: note.trim() });
+      await onDone();
+    } catch (err) {
+      // The backend's extra/kind/detail messages are reviewer-friendly; show them as-is.
+      setError(err.message);
+      setBusy(false);
+    }
+  };
+
+  const field = "w-full rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-800 focus:border-blue-400 focus:outline-none";
+
+  return (
+    <div className="mt-3 rounded-lg border border-blue-200 bg-blue-50/40 p-3">
+      <p className="text-xs font-semibold text-gray-700 mb-2">Change this piece's type</p>
+      <label htmlFor={`kind-${node.id}`} className="sr-only">New type</label>
+      <select id={`kind-${node.id}`} value={kind} onChange={(e) => setKind(e.target.value)} className={field}>
+        {options.map((k) => <option key={k} value={k}>{NODE_KIND[k]}</option>)}
+      </select>
+      {!hasAsset && (
+        <p className="mt-1 text-xs text-gray-500">Image, graph, audio and video aren't options here because this piece has no attached file.</p>
+      )}
+
+      <label htmlFor={`ct-content-${node.id}`} className="mt-2 block text-xs text-gray-600">
+        {kind === "equation" ? "LaTeX" : kind === "image" || kind === "graph" ? "Alt text" : "Content"}
+      </label>
+      <textarea id={`ct-content-${node.id}`} value={content} onChange={(e) => setContent(e.target.value)} rows={3} className={`${field} font-mono`} />
+
+      {kind === "text" && (
+        <div className="mt-2">
+          <label htmlFor={`ct-hl-${node.id}`} className="block text-xs text-gray-600">Heading level (blank = body text)</label>
+          <select id={`ct-hl-${node.id}`} value={headingLevel} onChange={(e) => setHeadingLevel(e.target.value)} className={field}>
+            <option value="">Body text</option>
+            {[1, 2, 3, 4, 5, 6].map((n) => <option key={n} value={n}>Heading {n}</option>)}
+          </select>
+        </div>
+      )}
+      {kind === "code" && (
+        <div className="mt-2">
+          <label htmlFor={`ct-lang-${node.id}`} className="block text-xs text-gray-600">Language</label>
+          <input id={`ct-lang-${node.id}`} value={language} onChange={(e) => setLanguage(e.target.value)} className={field} />
+        </div>
+      )}
+      {kind === "table" && (
+        <div className="mt-2 flex flex-col gap-2">
+          <div>
+            <label htmlFor={`ct-h-${node.id}`} className="block text-xs text-gray-600">Headers (comma-separated)</label>
+            <input id={`ct-h-${node.id}`} value={headers} onChange={(e) => setHeaders(e.target.value)} placeholder="Object, Work (J)" className={field} />
+          </div>
+          <div>
+            <label htmlFor={`ct-r-${node.id}`} className="block text-xs text-gray-600">Rows (one per line, cells separated by |)</label>
+            <textarea id={`ct-r-${node.id}`} value={rows} onChange={(e) => setRows(e.target.value)} rows={3} placeholder={"Block A | 40\nBlock B | 60"} className={`${field} font-mono`} />
+          </div>
+        </div>
+      )}
+      {(kind === "image" || kind === "graph") && (
+        <div className="mt-2">
+          <label htmlFor={`ct-ld-${node.id}`} className="block text-xs text-gray-600">Long description</label>
+          <textarea id={`ct-ld-${node.id}`} value={longDesc} onChange={(e) => setLongDesc(e.target.value)} rows={2} className={field} />
+        </div>
+      )}
+      {(kind === "audio" || kind === "video") && (
+        <div className="mt-2">
+          <label htmlFor={`ct-t-${node.id}`} className="block text-xs text-gray-600">Transcript</label>
+          <textarea id={`ct-t-${node.id}`} value={transcript} onChange={(e) => setTranscript(e.target.value)} rows={2} className={field} />
+        </div>
+      )}
+      {kind === "video" && (
+        <div className="mt-2">
+          <label htmlFor={`ct-vd-${node.id}`} className="block text-xs text-gray-600">Visual description</label>
+          <textarea id={`ct-vd-${node.id}`} value={visualDesc} onChange={(e) => setVisualDesc(e.target.value)} rows={2} className={field} />
+        </div>
+      )}
+
+      <label htmlFor={`ct-note-${node.id}`} className="mt-2 block text-xs text-gray-600">Note (optional)</label>
+      <input id={`ct-note-${node.id}`} value={note} onChange={(e) => setNote(e.target.value)} placeholder="Why you changed the type…" className={field} />
+
+      {error && <p role="alert" className="mt-2 text-sm text-red-600">{error}</p>}
+      <div className="mt-3 flex gap-2">
+        <button onClick={submit} disabled={busy || !content.trim()}
+          className="rounded-lg bg-blue-900 px-4 py-1.5 text-sm font-semibold text-white disabled:opacity-50">
+          {busy ? "Saving…" : "Change type"}
+        </button>
+        <button onClick={onCancel} disabled={busy} className="rounded-lg border border-gray-300 px-4 py-1.5 text-sm text-gray-700">Cancel</button>
+      </div>
+    </div>
+  );
+}
+
 function CheckIcon() {
   return (
     <svg width="14" height="14" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5} aria-hidden="true">
@@ -24,6 +158,7 @@ function NodeCard({ node, role, onChanged }) {
   const allowed = Object.entries(ACTIONS[node.state] || {}).filter(([, roles]) => roles.includes(role)).map(([a]) => a);
   const can = (a) => allowed.includes(a);
   const [editing, setEditing] = useState(false);
+  const [changingType, setChangingType] = useState(false);
   const [draft, setDraft] = useState(node.current_version?.content || "");
   const [comment, setComment] = useState("");
   const [busy, setBusy] = useState(null);
@@ -71,7 +206,9 @@ function NodeCard({ node, role, onChanged }) {
         <p className="mt-3 rounded-lg bg-red-50 px-3 py-2 text-xs text-red-800"><strong>Flag:</strong> {node.flag_reason}</p>
       )}
 
-      {editing ? (
+      {changingType ? (
+        <ChangeTypeForm node={node} onDone={async () => { setChangingType(false); await onChanged(); }} onCancel={() => setChangingType(false)} />
+      ) : editing ? (
         <div className="mt-3">
           <label htmlFor={`edit-${node.id}`} className="sr-only">Edit {label}</label>
           <textarea id={`edit-${node.id}`} value={draft} onChange={(e) => setDraft(e.target.value)} rows={Math.min(12, Math.max(3, draft.split("\n").length + 1))}
@@ -91,7 +228,7 @@ function NodeCard({ node, role, onChanged }) {
         </div>
       )}
 
-      {allowed.length > 0 && (
+      {allowed.length > 0 && !changingType && (
         <div className="mt-3">
           {(can("flag") || can("send_back") || can("regenerate") || editing) && (
             <>
@@ -112,6 +249,11 @@ function NodeCard({ node, role, onChanged }) {
               {can("edit") && (
                 <button onClick={() => { setDraft(v?.content || ""); setEditing(true); }} disabled={!!busy}
                   className="rounded-lg border border-gray-300 px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50">Edit</button>
+              )}
+              {can("edit") && v && (
+                <button onClick={() => setChangingType(true)} disabled={!!busy}
+                  title="Fix a piece the AI labelled as the wrong type"
+                  className="rounded-lg border border-gray-300 px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50">Change type</button>
               )}
               {can("flag") && (
                 <button onClick={() => run("flag", { comment: comment.trim() })} disabled={!!busy || needsComment("flag")}
