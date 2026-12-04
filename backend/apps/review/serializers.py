@@ -120,3 +120,12 @@ class VersionCreateInputSerializer(serializers.Serializer):
     content = serializers.CharField()
     extra = serializers.JSONField(required=False, default=dict)
     note = serializers.CharField(required=False, allow_blank=True, default="")
+
+
+class KindChangeInputSerializer(serializers.Serializer):
+    # An unknown kind is rejected here (400) by the ChoiceField before any per-kind
+    # field validation runs in apps/review/kind_change.py.
+    kind = serializers.ChoiceField(choices=Node.Kind.choices)
+    content = serializers.CharField()
+    extra = serializers.JSONField(required=False, default=dict)
+    note = serializers.CharField(required=False, allow_blank=True, default="")

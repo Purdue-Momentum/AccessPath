@@ -8,6 +8,7 @@ urlpatterns = [
     path("classes/<uuid:class_id>/nodes/bulk-approve", views.BulkApproveView.as_view(), name="node-bulk-approve"),
     path("nodes/<uuid:node_id>", views.NodeDetailView.as_view(), name="node-detail"),
     path("nodes/<uuid:node_id>/versions", views.NodeVersionCreateView.as_view(), name="node-version-create"),
+    path("nodes/<uuid:node_id>/kind", views.NodeKindChangeView.as_view(), name="node-kind-change"),
     path("nodes/<uuid:node_id>/approve", views.NodeApproveView.as_view(), name="node-approve"),
     path("nodes/<uuid:node_id>/flag", views.NodeFlagView.as_view(), name="node-flag"),
     path("nodes/<uuid:node_id>/unflag", views.NodeUnflagView.as_view(), name="node-unflag"),

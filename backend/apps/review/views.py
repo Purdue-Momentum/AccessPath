@@ -13,10 +13,12 @@ from apps.classes.models import ClassMembership
 from apps.classes.permissions import IsClassMember, IsClassProfessor, membership_for
 from apps.pipeline.service import RevisionError, revise
 
+from .kind_change import validate_kind_payload
 from .models import Comment, Node, NodeVersion, ReviewAction
 from .serializers import (
     ActionInputSerializer,
     BulkApproveInputSerializer,
+    KindChangeInputSerializer,
     NodeDetailSerializer,
     NodeSerializer,
     VersionCreateInputSerializer,
@@ -140,6 +142,62 @@ class NodeVersionCreateView(APIView):
 
         node.refresh_from_db()
         return Response(NodeDetailSerializer(node).data, status=status.HTTP_201_CREATED)
+
+
+class NodeKindChangeView(APIView):
+    """PATCH the kind of a single node (e.g. the AI labelled prose as `code`; a
+    reviewer corrects it to `text` so it renders right).
+
+    Reuses the existing edit/version/audit path: it runs the `edit` state-machine
+    action (so role/state gating is identical to a plain content edit, and the
+    ReviewAction audit row is written), appends a new NodeVersion, and additionally
+    flips Node.kind. It does NOT split or merge nodes (out of scope).
+    """
+
+    @extend_schema(request=KindChangeInputSerializer, responses=NodeDetailSerializer)
+    def patch(self, request, node_id):
+        node, membership = get_node_and_membership(request.user, node_id)
+        serializer = KindChangeInputSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        target_kind = serializer.validated_data["kind"]
+        content = serializer.validated_data["content"]
+        extra = serializer.validated_data.get("extra", {})
+        note = serializer.validated_data.get("note", "")
+
+        # A no-op kind change (target == current kind) is allowed: the endpoint is a
+        # superset of the plain content edit, so re-saving the same kind just records
+        # a normal edit with a new version.
+        has_asset = bool((node.source_ref or {}).get("asset_key") or (node.source_ref or {}).get("asset_id"))
+        validate_kind_payload(target_kind, content, extra, has_asset=has_asset)
+
+        with transaction.atomic():
+            try:
+                transition(
+                    node,
+                    ReviewAction.Action.EDIT,
+                    actor=request.user,
+                    role=membership.role,
+                    comment=note,
+                )
+            except TransitionError as e:
+                return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+            max_num = node.versions.aggregate(m=Max("number"))["m"] or 0
+            new_version = NodeVersion.objects.create(
+                node=node,
+                number=max_num + 1,
+                content=content,
+                extra=extra,
+                author_type=NodeVersion.AuthorType.PERSON,
+                author=request.user,
+                note=note,
+            )
+            node.kind = target_kind
+            node.current_version = new_version
+            node.save(update_fields=["kind", "current_version", "updated_at"])
+
+        node.refresh_from_db()
+        return Response(NodeDetailSerializer(node).data)
 
 
 class BaseNodeActionView(APIView):
