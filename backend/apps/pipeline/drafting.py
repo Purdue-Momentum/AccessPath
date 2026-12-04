@@ -32,8 +32,11 @@ def scoped_key(key, class_id):
 
 
 def asset_manifest(assets, class_id):
-    if not isinstance(assets, list) or len(assets) > MAX_ASSETS:
-        raise ContractError("Invalid asset list or too many assets")
+    if not isinstance(assets, list):
+        raise ContractError("Invalid asset list")
+    # Degrade gracefully instead of failing the whole document: describe the first
+    # MAX_ASSETS figures in reading order. Extraction already filters decorations.
+    assets = assets[:MAX_ASSETS]
     manifest = {}
     for i, asset in enumerate(assets, 1):
         if not isinstance(asset, dict):

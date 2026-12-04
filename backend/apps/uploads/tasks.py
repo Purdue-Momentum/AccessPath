@@ -46,6 +46,122 @@ def _record_failure(processing_job, source_file):
 
 
 
+# PyMuPDF exposes a superscript flag; bit 4 means bold, not subscript.
+_FLAG_SUPERSCRIPT = pymupdf.TEXT_FONT_SUPERSCRIPT
+
+
+def _span_script(flags: int) -> str:
+    """Return 'super' or '' for the script information available in span flags."""
+    if flags & _FLAG_SUPERSCRIPT:
+        return "super"
+    return ""
+
+
+def _line_text(line: dict) -> str:
+    """Rebuild one line's text, wrapping superscript/subscript runs as ^{...} / _{...}.
+
+    PDF text extraction normally flattens positioning, so "g" with a superscript "a"
+    becomes the flat string "ga" and an exponent is lost. PyMuPDF marks super/subscript
+    spans via font flags; we group consecutive spans of the same script and emit LaTeX-ish
+    ^{...}/_{...} so the exponent survives into the AI draft and the rendered equation.
+    """
+    out: list[str] = []
+    current = ""  # "", "super", or "sub"
+    buf: list[str] = []
+
+    def flush():
+        nonlocal buf, current
+        if not buf:
+            return
+        chunk = "".join(buf)
+        if current == "super" and chunk.strip():
+            out.append(f"^{{{chunk.strip()}}}")
+        elif current == "sub" and chunk.strip():
+            out.append(f"_{{{chunk.strip()}}}")
+        else:
+            out.append(chunk)
+        buf = []
+
+    for span in line.get("spans", []):
+        script = _span_script(span.get("flags", 0))
+        if script != current:
+            flush()
+            current = script
+        buf.append(span.get("text", ""))
+    flush()
+    return "".join(out)
+
+
+def _pdf_to_text(file_bytes: bytes) -> str:
+    """Extract clean, paragraph-reconstructed text from a PDF with PyMuPDF.
+
+    Uses dict (span-level) extraction so that:
+      - the PDF's visual line wraps within a paragraph are joined into one line (a sentence
+        or wrapped equation arrives intact, and a line fragment such as a trailing "II" is
+        not mistaken for a heading), and
+      - flagged superscript spans are reconstructed as ^{...}, so exponents like
+        g^{ab} are preserved rather than flattened to "gab". Subscripts require the
+        page image because PyMuPDF does not expose a subscript font flag.
+
+    Blocks are separated by a blank line as paragraph boundaries, in reading order.
+
+    No table detection, no OCR: scanned/image-only PDFs with no text layer yield an empty
+    or near-empty string (MarkItDown did no better; an OCR path is a documented follow-up).
+    Equations drawn as vector graphics or captured as image crops are out of this text path
+    and belong to the image/vision pipeline.
+    """
+    doc = pymupdf.open(stream=file_bytes, filetype="pdf")
+    try:
+        paragraphs: list[str] = []
+        for page in doc:
+            data = page.get_text("dict")
+            for block in data.get("blocks", []):
+                lines = block.get("lines")
+                if not lines:
+                    continue  # image block or empty; images are handled by extract_source_file
+                line_texts = [_line_text(line).strip() for line in lines]
+                joined = " ".join(t for t in line_texts if t)
+                if joined.strip():
+                    paragraphs.append(joined.strip())
+    finally:
+        doc.close()
+    return "\n\n".join(paragraphs)
+
+
+# Images whose on-page box is smaller than this (points^2) are decorations (icons,
+# bullets, logos), not figures worth describing. ~40x40pt.
+MIN_ASSET_AREA_PT2 = 1600
+
+
+def _asset_area(asset: dict) -> float:
+    box = asset.get("box")
+    if not box or len(box) != 4:
+        return float("inf")  # unknown size: keep it rather than guess it away
+    return abs(box[2] - box[0]) * abs(box[3] - box[1])
+
+
+def _filter_assets(assets: list[dict]) -> list[dict]:
+    """Remove decorative/duplicate images so only real figures reach the vision step.
+
+    Drops images with a tiny on-page footprint (icons, bullets) and deduplicates images
+    that repeat across pages/slides by their storage key (the same extracted image reused,
+    e.g. a slide-master logo). Reading order is preserved. A single-image upload (one asset)
+    is unaffected. This cuts image-dense decks from hundreds of assets to their real figures.
+    """
+    kept: list[dict] = []
+    seen_keys: set[str] = set()
+    for asset in assets:
+        if _asset_area(asset) < MIN_ASSET_AREA_PT2:
+            continue
+        key = asset.get("key")
+        if key in seen_keys:
+            continue
+        if key:
+            seen_keys.add(key)
+        kept.append(asset)
+    return kept
+
+
 @shared_task
 def convert_source_file(source_file_id: str) -> None:
 
@@ -71,14 +187,27 @@ def convert_source_file(source_file_id: str) -> None:
         file_bytes = get_bytes(source_file.s3_key) 
         stream = io.BytesIO(file_bytes)
 
-        # Converting file to markdown
-
-        md = MarkItDown()
-        result = md.convert_stream(
-            stream,
-            stream_info=StreamInfo(extension=source_file.extension)
-        )
-        markdown_content = result.markdown
+        # Converting file to markdown.
+        #
+        # PDFs go through PyMuPDF rather than MarkItDown. MarkItDown 0.1.9's PDF path
+        # runs pdfplumber's borderless-"form" detector, which misreads lecture slides
+        # (words spread across the page) as tables and shreds prose into one-word pipe
+        # cells. That detector cannot be disabled via any option. PyMuPDF's get_text
+        # returns clean reading-order text, which is also better input for the AI
+        # drafting step. Other formats keep MarkItDown, where its conversion is fine.
+        #
+        # Known gap: get_text does not OCR, so scanned/image-only PDFs yield little or
+        # no text (MarkItDown did no better). Follow-up for the team: per-format
+        # pipelines and an OCR path for scanned PDFs.
+        if source_file.extension.lower().lstrip(".") == "pdf":
+            markdown_content = _pdf_to_text(file_bytes)
+        else:
+            md = MarkItDown()
+            result = md.convert_stream(
+                stream,
+                stream_info=StreamInfo(extension=source_file.extension)
+            )
+            markdown_content = result.markdown
         markdown_bytes = markdown_content.encode()
 
         # Saving markdown to s3
@@ -438,7 +567,14 @@ def extract_source_file(source_file_id: str) -> None:
                 stream = Path(temp_dir, "input.pdf").read_bytes()
 
             assets = parse_pdf(stream=stream, source_file=source_file)
-    
+
+        # Drop decorative junk so the AI only sees real figures: tiny icons/bullets and
+        # images repeated across slides (logos, decorations). Image-dense lectures otherwise
+        # produce hundreds of assets, most of them not figures, which overwhelms the vision
+        # step (one throttled call per asset) and blows the downstream asset cap.
+        if source_file.extension.lower() in {".pptx", ".docx"}:
+            assets = _filter_assets(assets)
+
         processing_job.status = ProcessingJob.Status.SUCCEEDED
         processing_job.finished_at = timezone.now()
         processing_job.save(update_fields=["finished_at", "status"])

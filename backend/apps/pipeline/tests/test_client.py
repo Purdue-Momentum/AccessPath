@@ -62,17 +62,44 @@ def test_retries_are_bounded(call, monkeypatch):
     monkeypatch.setattr(client, "_request", request)
     with pytest.raises(client.RetryableProviderError):
         call()
-    assert request.call_count == LLMCall.objects.count() == 3
+    # Four attempts: one initial plus three retries (see `attempts` in client.complete).
+    assert request.call_count == LLMCall.objects.count() == 4
 
 
-@pytest.mark.parametrize("payload,code", [(response(reason="length"), "incomplete_generation"),
-                                         (response({"wrong": "shape"}), "invalid_structured_output"),
+@pytest.mark.parametrize("payload,code", [(response({"wrong": "shape"}), "invalid_structured_output"),
                                          ({"choices": []}, "invalid_structured_output")])
 def test_invalid_responses(call, monkeypatch, payload, code):
     monkeypatch.setattr(client, "_request", Mock(return_value=payload))
     with pytest.raises(client.ProviderError, match=code):
         call()
     assert LLMCall.objects.get().status == "failed"
+
+
+def test_truncation_retries_then_fails_as_incomplete(call, monkeypatch):
+    # A persistently truncated (finish_reason "length") response retries, asking for a
+    # compact result, and after the budget is exhausted surfaces as incomplete_generation.
+    request = Mock(return_value=response(reason="length"))
+    monkeypatch.setattr(client, "_request", request)
+    with pytest.raises(client.ProviderError, match="incomplete_generation"):
+        call()
+    assert request.call_count == 4
+    assert LLMCall.objects.count() == 4
+    # The compact instruction was appended to later requests.
+    last_messages = request.call_args.args[0]["messages"]
+    assert any(client.COMPACT_INSTRUCTION in m.get("content", "") for m in last_messages)
+
+
+def test_truncation_then_success(call, monkeypatch):
+    # First response is truncated; the compacting retry succeeds.
+    request = Mock(side_effect=[response(reason="length"), response()])
+    monkeypatch.setattr(client, "_request", request)
+    result = call()
+    assert result.data == {"answer": "ok"}
+    assert request.call_count == 2
+    # The successful (second) request carried the compact instruction.
+    retry_messages = request.call_args.args[0]["messages"]
+    assert any(client.COMPACT_INSTRUCTION in m.get("content", "") for m in retry_messages)
+    assert set(LLMCall.objects.values_list("status", flat=True)) == {"failed", "succeeded"}
 
 
 def test_missing_key(call, settings, monkeypatch):
