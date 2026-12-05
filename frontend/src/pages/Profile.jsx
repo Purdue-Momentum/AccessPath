@@ -113,6 +113,7 @@ function ManageCourse({ course, onClose }) {
     </Modal>
   );
 }
+import { getTheme, setTheme } from "../lib/theme.js";
 
 export default function Profile() {
   const { user, classes, refresh } = useSession();
@@ -120,6 +121,7 @@ export default function Profile() {
   const [subject, setSubject] = useState(user?.onboarding_subject || "");
   const [savedFlash, setSavedFlash] = useState(false);
   const [profileError, setProfileError] = useState(null);
+  const [dark, setDark] = useState(getTheme() === "dark");
 
   const [newName, setNewName] = useState("");
   const [newCode, setNewCode] = useState("");
@@ -143,7 +145,13 @@ export default function Profile() {
     }
   };
 
-  const handleCreate = async () => {
+  const toggleDark = () => {
+    const next = dark ? "light" : "dark";
+    setDark(!dark);
+    setTheme(next);
+  };
+
+    const handleCreate = async () => {
     if (!newName.trim()) return;
     setCreating(true);
     setCreateError(null);
@@ -200,6 +208,29 @@ export default function Profile() {
           </button>
         </div>
         {profileError && <p role="alert" className="mt-3 text-sm text-red-600">{profileError}</p>}
+
+        {/* Dark mode toggle */}
+        <div className="mt-5 flex items-center justify-between border-t border-gray-100 pt-4">
+          <div>
+            <div className="text-sm font-medium text-gray-700">Dark mode</div>
+            <p className="text-xs text-gray-400">Switch between light and dark appearance.</p>
+          </div>
+          <button
+            onClick={toggleDark}
+            role="switch"
+            aria-checked={dark}
+            aria-label="Toggle dark mode"
+            className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
+              dark ? "bg-blue-600" : "bg-gray-300"
+            }`}
+          >
+            <span
+              className={`inline-block h-5 w-5 transform rounded-full bg-white transition-transform ${
+                dark ? "translate-x-5" : "translate-x-0.5"
+              }`}
+            />
+          </button>
+        </div>
       </div>
 
       {/* My courses + Create a course */}
