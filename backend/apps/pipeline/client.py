@@ -81,12 +81,40 @@ def _request(body, key):
     return payload
 
 
+# Output-token ceiling for a single completion. The provider stops at this limit
+# and reports finish_reason "length"; a truncated structured response is useless, so
+# the cap must be comfortably above a chunk's node-JSON size. gpt-oss:120b supports
+# large outputs; 32768 clears observed lecture chunks with headroom. Override with
+# GENAI_MAX_TOKENS if a model caps lower or a document needs more.
+DEFAULT_MAX_TOKENS = 32768
+
+# When the model still truncates (finish_reason "length"), we retry while explicitly
+# asking it to produce a more compact response, rather than re-rolling the same request
+# and hoping it happens to fit. This instruction is appended as an extra system message.
+COMPACT_INSTRUCTION = (
+    "Your previous response was cut off because it was too long. Produce the same "
+    "structured result with compact JSON formatting and no unnecessary whitespace. "
+    "All original system and task rules still apply. Preserve source text, code, equations, "
+    "labels, values, units and required descriptions; do not summarize or shorten source content. "
+    "Do not drop nodes or omit required fields to fit the output limit."
+)
+
+
+def _max_tokens():
+    try:
+        value = int(option("GENAI_MAX_TOKENS", DEFAULT_MAX_TOKENS))
+    except (TypeError, ValueError):
+        return DEFAULT_MAX_TOKENS
+    return value if 256 <= value <= 200_000 else DEFAULT_MAX_TOKENS
+
+
 def complete(*, model, messages, schema, klass_id, source_file_id, purpose, prompt_version, node_id=None):
     key = option("GENAI_API_KEY", "").strip()
     if not key:
         raise ProviderError("missing_genai_api_key")
     backend = option("GENAI_BACKEND", "vllm")
-    body = {"model": model, "messages": messages, "stream": False, "max_tokens": 8192, "temperature": 0}
+    body = {"model": model, "messages": list(messages), "stream": False,
+            "max_tokens": _max_tokens(), "temperature": 0}
     if backend == "vllm":
         body["response_format"] = {"type": "json_schema", "json_schema": {
             "name": "accesspath_nodes", "schema": schema,
@@ -95,7 +123,10 @@ def complete(*, model, messages, schema, klass_id, source_file_id, purpose, prom
         body["format"] = schema
     else:
         raise ProviderError("unsupported_genai_backend")
-    for attempt in range(3):
+    # One slot is used per actual request. Truncation retries ask for a compact result;
+    # transient (RetryableProviderError) retries reuse the same body. Both share the budget.
+    attempts = 4
+    for attempt in range(attempts):
         wait_for_slot(key)
         call = LLMCall.objects.create(
             klass_id=klass_id, source_file_id=source_file_id, node_id=node_id, purpose=purpose,
@@ -118,13 +149,18 @@ def complete(*, model, messages, schema, klass_id, source_file_id, purpose, prom
             request_id = payload.get("id")
             if isinstance(request_id, str):
                 call.provider_request_id = request_id[:200]
+            choice = None
             try:
                 choice = payload["choices"][0]
-                if choice.get("finish_reason") != "stop":
-                    raise ProviderError("incomplete_generation")
+                finish_reason = choice.get("finish_reason")
                 message = choice["message"]
                 if message.get("refusal"):
                     raise ProviderError("model_refusal")
+                if finish_reason == "length":
+                    # Truncated output. Handled below as a compacting retry, not a hard fail.
+                    raise RetryableProviderError("incomplete_generation")
+                if finish_reason != "stop":
+                    raise ProviderError("incomplete_generation")
                 data = json.loads(message["content"])
                 _check(data, schema, "response")
             except (KeyError, IndexError, TypeError, ValueError, ContractError):
@@ -133,9 +169,17 @@ def complete(*, model, messages, schema, klass_id, source_file_id, purpose, prom
             return Completion(data, call.model)
         except RetryableProviderError as exc:
             call.status, call.error_code = "failed", str(exc)
-            if attempt == 2:
+            if attempt == attempts - 1:
+                # Last attempt exhausted; surface the truncation as its original error.
+                if str(exc) == "incomplete_generation":
+                    raise ProviderError("incomplete_generation") from None
                 raise
             retry = True
+            # On truncation specifically, ask the next attempt to be more compact.
+            if str(exc) == "incomplete_generation" and not any(
+                m.get("content") == COMPACT_INSTRUCTION for m in body["messages"]
+            ):
+                body["messages"] = body["messages"] + [{"role": "system", "content": COMPACT_INSTRUCTION}]
         except ProviderError as exc:
             call.status, call.error_code = "failed", str(exc)
             raise

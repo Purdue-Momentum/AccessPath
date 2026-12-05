@@ -31,7 +31,7 @@ class Unreadable(Exception):
 @pytest.mark.parametrize(
     "task, stage, breaks",
     [
-        (convert_source_file, ProcessingJob.Stage.CONVERT, "apps.uploads.tasks.MarkItDown.convert_stream"),
+        (convert_source_file, ProcessingJob.Stage.CONVERT, "apps.uploads.tasks._pdf_to_text"),
         (extract_source_file, ProcessingJob.Stage.EXTRACT, "apps.uploads.tasks.pdf_page_assets"),
     ],
 )

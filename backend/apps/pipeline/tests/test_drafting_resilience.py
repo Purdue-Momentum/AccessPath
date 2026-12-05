@@ -94,7 +94,7 @@ def test_pdf_pages_go_to_vision_with_the_picture_and_get_page_numbers():
     def fake(*, messages, purpose, **_):
         parts = messages[-1]["content"]
         calls.append({"purpose": purpose, "has_image": any(p.get("type") == "image_url" for p in parts),
-                      "instruction": parts[0]["text"], "data": parts[1]["text"]})
+                      "instruction": messages[0]["content"], "data": parts[1]["text"]})
         if purpose == "process_page" and "Honest Challenger" in parts[1]["text"]:
             nodes = [_node("RSA Assumption II"),
                      {"id": "n2", "order": 1, "kind": "graph", "confidence": 0.9,
