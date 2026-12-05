@@ -41,8 +41,11 @@ def transition(node: Node, action: str, *, actor, role: str, comment: str = "") 
     record = ReviewAction(node=node, version=node.current_version, actor=actor, role=role,
                           action=action, comment=comment, from_state=node.state, to_state=to_state)
     node.state = to_state
-    if action == A.FLAG:
+    if action in (A.FLAG, A.SEND_BACK):
+        # A flag's reason, or the professor's note when sending back; the TA sees it on the card.
         node.flag_reason = comment
+    elif action in (A.UNFLAG, A.APPROVE):
+        node.flag_reason = ""
     node.save(update_fields=["state", "flag_reason", "updated_at"])
     record.save()
     return record

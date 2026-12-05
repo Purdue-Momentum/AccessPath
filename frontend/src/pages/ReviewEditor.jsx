@@ -236,6 +236,9 @@ function NodeCard({ node, role, onChanged }) {
         </span>
       </div>
 
+      {node.flag_reason && ["ta_review", "revising"].includes(node.state) && (
+        <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900"><strong>Professor's note:</strong> {node.flag_reason}</p>
+      )}
       {node.flag_reason && node.state === "flagged" && (
         <p className="mt-3 rounded-lg bg-red-50 px-3 py-2 text-xs text-red-800"><strong>Flag:</strong> {node.flag_reason}</p>
       )}
