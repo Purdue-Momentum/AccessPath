@@ -86,9 +86,9 @@ def finish_revision(revision_id) -> Node | None:
         if node.state not in AI_WORKING or node.current_version_id != revision.base_version_id:
             return None
         if revision.status == "ready":
+            # Keep a professor's send-back note so the TA can see what was asked for.
             node.state = S.TA_REVIEW
-            node.flag_reason = ""
-            node.save(update_fields=["state", "flag_reason", "updated_at"])
+            node.save(update_fields=["state", "updated_at"])
             apply_revision(revision.pk)
         elif revision.status == "failed":
             node.state = S.FLAGGED
