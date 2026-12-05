@@ -1,16 +1,16 @@
-import uuid
+﻿import uuid
 
 from django.db import transaction
 from django.db.models import F, Max
 from django.shortcuts import get_object_or_404
 from drf_spectacular.utils import OpenApiParameter, extend_schema
-from rest_framework import generics, status
+from rest_framework import generics, serializers, status
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.classes.models import ClassMembership
-from apps.classes.permissions import IsClassMember, IsClassProfessor, membership_for
+from apps.classes.permissions import IsClassMember, membership_for
 from apps.pipeline.service import RevisionError, revise
 
 from .kind_change import validate_kind_payload
@@ -23,7 +23,12 @@ from .serializers import (
     NodeSerializer,
     VersionCreateInputSerializer,
 )
+from .services import EXCLUDED_PAGE_MERGE_KINDS, consolidate_pages_to_single_nodes
 from .state_machine import TransitionError, bulk_approve, transition
+
+
+def _truthy_param(request, name: str) -> bool:
+    return str(request.query_params.get(name, "")).lower() in {"1", "true", "yes"}
 
 
 def get_node_and_membership(user, node_id):
@@ -38,7 +43,7 @@ def get_node_and_membership(user, node_id):
 
 
 class NodeListView(generics.ListAPIView):
-    """GET all nodes in a class, with optional filtering by state, lecture, or kind."""
+    """GET all nodes in a class, with optional filtering by state, lecture, kind, source_file, or exclude_media."""
 
     serializer_class = NodeSerializer
     permission_classes = [IsClassMember]
@@ -48,8 +53,18 @@ class NodeListView(generics.ListAPIView):
             OpenApiParameter(name="state", type=str, required=False),
             OpenApiParameter(name="lecture", type=str, required=False),
             OpenApiParameter(name="kind", type=str, required=False),
-            OpenApiParameter(name="source_file", type=str, required=False,
-                             description="Only nodes from this uploaded file (documents/{id})."),
+            OpenApiParameter(
+                name="source_file",
+                type=str,
+                required=False,
+                description="Only nodes from this uploaded file (documents/{id}).",
+            ),
+            OpenApiParameter(
+                name="exclude_media",
+                type=bool,
+                required=False,
+                description="If true, excludes image, graph, and code block nodes.",
+            ),
         ]
     )
     def get(self, request, *args, **kwargs):
@@ -72,6 +87,8 @@ class NodeListView(generics.ListAPIView):
             qs = qs.filter(lecture_id=lecture)
         if kind:
             qs = qs.filter(kind=kind)
+        if _truthy_param(self.request, "exclude_media"):
+            qs = qs.exclude(kind__in=EXCLUDED_PAGE_MERGE_KINDS)
         return qs.order_by("lecture", "order")
 
 
@@ -81,6 +98,19 @@ class ReviewQueueView(generics.ListAPIView):
     serializer_class = NodeSerializer
     permission_classes = [IsClassMember]
 
+    @extend_schema(
+        parameters=[
+            OpenApiParameter(
+                name="exclude_media",
+                type=bool,
+                required=False,
+                description="If true, excludes image, graph, and code block nodes from the queue.",
+            ),
+        ]
+    )
+    def get(self, request, *args, **kwargs):
+        return super().get(request, *args, **kwargs)
+
     def get_queryset(self):
         class_id = self.kwargs["class_id"]
         membership = membership_for(self.request.user, class_id)
@@ -89,11 +119,10 @@ class ReviewQueueView(generics.ListAPIView):
         else:
             target_state = Node.State.PROF_REVIEW
 
-        return (
-            Node.objects.filter(klass_id=class_id, state=target_state)
-            .select_related("current_version")
-            .order_by(F("confidence").asc(nulls_first=True), "order")
-        )
+        qs = Node.objects.filter(klass_id=class_id, state=target_state).select_related("current_version")
+        if _truthy_param(self.request, "exclude_media"):
+            qs = qs.exclude(kind__in=EXCLUDED_PAGE_MERGE_KINDS)
+        return qs.order_by(F("confidence").asc(nulls_first=True), "order")
 
 
 class NodeDetailView(APIView):
@@ -106,13 +135,22 @@ class NodeDetailView(APIView):
 
 
 class NodeVersionCreateView(APIView):
-    """POST a new version of a node (append-only) and point current_version to it."""
+    """POST a new version of a node (append-only), including image description and long_description."""
 
     @extend_schema(request=VersionCreateInputSerializer, responses={201: NodeDetailSerializer})
     def post(self, request, node_id):
         node, membership = get_node_and_membership(request.user, node_id)
         serializer = VersionCreateInputSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
+
+        # Preserve existing extra fields (such as asset_id or language) while applying updates.
+        cur_ver = node.current_version
+        merged_extra = dict(cur_ver.extra) if (cur_ver and isinstance(cur_ver.extra, dict)) else {}
+        incoming_extra = serializer.validated_data.get("extra") or {}
+        if isinstance(incoming_extra, dict):
+            merged_extra.update(incoming_extra)
+        if "long_description" in serializer.validated_data:
+            merged_extra["long_description"] = serializer.validated_data["long_description"]
 
         with transaction.atomic():
             if node.state in (Node.State.TA_REVIEW, Node.State.PROF_REVIEW):
@@ -132,7 +170,7 @@ class NodeVersionCreateView(APIView):
                 node=node,
                 number=max_num + 1,
                 content=serializer.validated_data["content"],
-                extra=serializer.validated_data.get("extra", {}),
+                extra=merged_extra,
                 author_type=NodeVersion.AuthorType.PERSON,
                 author=request.user,
                 note=serializer.validated_data.get("note", ""),
@@ -265,26 +303,82 @@ class NodeRegenerateView(BaseNodeActionView):
 
 
 class BulkApproveView(APIView):
-    """POST for a professor to approve multiple nodes in prof_review at once."""
+    """POST to approve multiple nodes at once (or all eligible nodes in class if node_ids is omitted)."""
 
-    permission_classes = [IsClassProfessor]
+    permission_classes = [IsClassMember]
 
     @extend_schema(request=BulkApproveInputSerializer, responses=NodeSerializer(many=True))
     def post(self, request, class_id):
+        membership = membership_for(request.user, class_id)
+        if membership is None or membership.role not in (ClassMembership.Role.TA, ClassMembership.Role.PROFESSOR):
+            raise PermissionDenied("Only a TA or professor in this class can bulk approve.")
+
         serializer = BulkApproveInputSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        node_ids = serializer.validated_data["node_ids"]
+        node_ids = serializer.validated_data.get("node_ids")
+        lecture_id = serializer.validated_data.get("lecture")
+        source_file_id = serializer.validated_data.get("source_file")
 
-        nodes = list(Node.objects.filter(klass_id=class_id, id__in=node_ids).select_related("current_version"))
-        if len(nodes) != len(set(node_ids)):
-            return Response(
-                {"detail": "One or more nodes were not found in this class."},
-                status=status.HTTP_404_NOT_FOUND,
+        if node_ids:
+            nodes = list(
+                Node.objects.filter(klass_id=class_id, id__in=node_ids).select_related("current_version")
             )
+            if len(nodes) != len(set(node_ids)):
+                return Response(
+                    {"detail": "One or more nodes were not found in this class."},
+                    status=status.HTTP_404_NOT_FOUND,
+                )
+        else:
+            target_state = (
+                Node.State.TA_REVIEW
+                if membership.role == ClassMembership.Role.TA
+                else Node.State.PROF_REVIEW
+            )
+            qs = Node.objects.filter(klass_id=class_id, state=target_state).select_related("current_version")
+            if lecture_id:
+                qs = qs.filter(lecture_id=lecture_id)
+            if source_file_id:
+                qs = qs.filter(document__source_file_id=source_file_id)
+            nodes = list(qs.order_by("lecture", "order"))
 
         try:
-            bulk_approve(nodes, actor=request.user)
+            with transaction.atomic():
+                if membership.role == ClassMembership.Role.PROFESSOR and all(
+                    n.state == Node.State.PROF_REVIEW for n in nodes
+                ):
+                    bulk_approve(nodes, actor=request.user)
+                else:
+                    for n in nodes:
+                        transition(
+                            n,
+                            ReviewAction.Action.APPROVE,
+                            actor=request.user,
+                            role=membership.role,
+                        )
         except TransitionError as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
         return Response(NodeSerializer(nodes, many=True).data)
+
+
+class ConsolidatePagesInputSerializer(serializers.Serializer):
+    lecture = serializers.UUIDField(required=False, allow_null=True)
+    source_file = serializers.UUIDField(required=False, allow_null=True)
+
+
+class ConsolidatePagesView(APIView):
+    """POST to combine each page's non-image, non-code nodes into a singular review node per page."""
+
+    permission_classes = [IsClassMember]
+
+    @extend_schema(request=ConsolidatePagesInputSerializer, responses=NodeSerializer(many=True))
+    def post(self, request, class_id):
+        serializer = ConsolidatePagesInputSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        kept_nodes = consolidate_pages_to_single_nodes(
+            class_id,
+            lecture_id=serializer.validated_data.get("lecture"),
+            source_file_id=serializer.validated_data.get("source_file"),
+            actor=request.user,
+        )
+        return Response(NodeSerializer(kept_nodes, many=True).data)
