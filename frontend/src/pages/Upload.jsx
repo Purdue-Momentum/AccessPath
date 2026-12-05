@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
-import { apiGet, uploadFiles } from "../lib/api.js";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { apiGet, apiPost, uploadFiles } from "../lib/api.js";
 
 // File types the backend can convert (see backend/apps/uploads/tasks.py).
 const ACCEPTED = ".pdf,.docx,.pptx,.png,.jpg,.jpeg,.gif,.webp";
@@ -23,10 +23,13 @@ function SparklesIcon() {
 
 export default function Upload() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const [classes, setClasses] = useState([]);
   const [lectures, setLectures] = useState([]);
   const [course, setCourse] = useState("");
   const [lecture, setLecture] = useState("");
+  const [newLectureTitle, setNewLectureTitle] = useState("");
+  const [creatingLecture, setCreatingLecture] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [files, setFiles] = useState([]);
   const [context, setContext] = useState("");
@@ -39,20 +42,25 @@ export default function Upload() {
   const [needsLogin, setNeedsLogin] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState(null);
-  const [results, setResults] = useState(null);
 
   // Load the courses this user belongs to.
   useEffect(() => {
     let cancelled = false;
     apiGet("/classes")
-      .then((data) => { if (!cancelled) setClasses(data); })
+      .then((data) => {
+        if (cancelled) return;
+        setClasses(data);
+        // Default the course to ?course=… (set by a course page's Upload button).
+        const wanted = searchParams.get("course");
+        if (wanted && data.some((c) => c.id === wanted)) setCourse(wanted);
+      })
       .catch((err) => {
         if (cancelled) return;
         if (err.status === 401 || err.status === 403) setNeedsLogin(true);
         else setLoadError(err.message);
       });
     return () => { cancelled = true; };
-  }, []);
+  }, [searchParams]);
 
   // Load lectures whenever the course changes.
   useEffect(() => {
@@ -70,7 +78,6 @@ export default function Upload() {
     const picked = Array.from(fileList || []);
     if (!picked.length) return;
     setUploadError(null);
-    setResults(null);
     setFiles((current) => {
       const names = new Set(current.map((f) => f.name));
       return [...current, ...picked.filter((f) => !names.has(f.name))];
@@ -93,16 +100,39 @@ export default function Upload() {
   const handleGenerate = async () => {
     setUploadError(null);
     if (!course) return setUploadError("Choose a course.");
-    if (!lecture) return setUploadError("Choose a lecture.");
-    if (!files.length) return setUploadError("Add at least one file.");
-    const tooBig = files.find((f) => f.size > MAX_BYTES);
-    if (tooBig) return setUploadError(`${tooBig.name} is larger than 200 MB.`);
 
     setUploading(true);
     try {
-      const data = await uploadFiles(course, lecture, files);
-      setResults(data.results);
+      // If the user chose "Create new lecture", make it now and upload into it.
+      let lectureId = lecture;
+      if (lecture === "__new__") {
+        if (!newLectureTitle.trim()) {
+          setUploading(false);
+          return setUploadError("Type a title for the new lecture, then try again.");
+        }
+        const created = await apiPost(`/classes/${course}/lectures`, {
+          title: newLectureTitle.trim(),
+          order: lectures.length + 1,
+        });
+        setLectures((prev) => [...prev, created]);
+        setLecture(created.id);
+        setNewLectureTitle("");
+        lectureId = created.id;
+      }
+
+      if (!lectureId) return setUploadError("Choose a lecture.");
+      if (!files.length) return setUploadError("Add at least one file.");
+      const tooBig = files.find((f) => f.size > MAX_BYTES);
+      if (tooBig) return setUploadError(`${tooBig.name} is larger than 200 MB.`);
+
+      const data = await uploadFiles(course, lectureId, files);
       setFiles([]);
+      // Move straight to the next page: track the first document's progress.
+      if (data.results?.length) {
+        navigate(`/draft-progress/${data.results[0].id}`);
+      } else {
+        navigate("/documents");
+      }
     } catch (err) {
       if (err.status === 401 || err.status === 403) setNeedsLogin(true);
       setUploadError(err.message);
@@ -127,20 +157,6 @@ export default function Upload() {
       {loadError && (
         <div role="alert" className="mb-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
           {loadError}
-        </div>
-      )}
-      {results && (
-        <div role="status" className="mb-4 rounded-lg border border-green-200 bg-green-50 px-4 py-3 text-sm text-green-800">
-          <p className="font-semibold">
-            Uploaded {results.length} file{results.length === 1 ? "" : "s"}. Converting and generating the accessible draft now.
-          </p>
-          <ul className="mt-1 list-disc pl-5">
-            {results.map((r) => (
-              <li key={r.id}>
-                {r.filename} · <Link to={`/draft-progress/${r.id}`} className="font-semibold underline">Track progress</Link>
-              </li>
-            ))}
-          </ul>
         </div>
       )}
 
@@ -183,9 +199,46 @@ export default function Upload() {
               {lectures.map((l) => (
                 <option key={l.id} value={l.id}>{l.title}</option>
               ))}
+              {course && <option value="__new__">+ Create new lecture…</option>}
             </select>
             <svg className="pointer-events-none absolute right-3 top-3 text-gray-400" width="14" height="14" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" /></svg>
           </div>
+          {lecture === "__new__" && (
+            <div className="mt-2 flex gap-2">
+              <label htmlFor="new-lecture-title" className="sr-only">New lecture title</label>
+              <input
+                id="new-lecture-title"
+                value={newLectureTitle}
+                onChange={(e) => setNewLectureTitle(e.target.value)}
+                placeholder="e.g. Lecture 5. Momentum"
+                className="flex-1 rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-900 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+              />
+              <button
+                type="button"
+                disabled={creatingLecture || !newLectureTitle.trim()}
+                onClick={async () => {
+                  setCreatingLecture(true);
+                  setUploadError(null);
+                  try {
+                    const created = await apiPost(`/classes/${course}/lectures`, {
+                      title: newLectureTitle.trim(),
+                      order: lectures.length + 1,
+                    });
+                    setLectures((prev) => [...prev, created]);
+                    setLecture(created.id);
+                    setNewLectureTitle("");
+                  } catch (err) {
+                    setUploadError(err.message);
+                  } finally {
+                    setCreatingLecture(false);
+                  }
+                }}
+                className="rounded-lg bg-blue-900 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
+              >
+                {creatingLecture ? "Creating…" : "Create"}
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Drop zone */}
