@@ -34,7 +34,7 @@ export default function ApprovedPublished() {
   const load = useCallback(async () => {
     const d = await apiGet(`/documents/${id}`);
     const [ex, a] = await Promise.all([
-      apiGet(`/classes/${d.class_id}/lectures/${d.lecture.id}/exports`),
+      apiGet(`/classes/${d.class_id}/lectures/${d.lecture.id}/exports?document=${id}`),
       apiGet(`/documents/${id}/audit`),
     ]);
     setDoc(d);
@@ -58,7 +58,7 @@ export default function ApprovedPublished() {
     setBuilding(true);
     setBuildError(null);
     try {
-      await apiPost(`/classes/${doc.class_id}/lectures/${doc.lecture.id}/exports`);
+      await apiPost(`/classes/${doc.class_id}/lectures/${doc.lecture.id}/exports`, { document_id: doc.id });
       const poll = async () => {
         const ex = await load();
         if (ex.some((e) => e.status === "queued")) setTimeout(poll, 2000);
@@ -91,7 +91,7 @@ export default function ApprovedPublished() {
         <div>
           <h1 className="text-3xl font-bold text-gray-900">{latestDone ? "Approved & published" : "Publish accessible version"}</h1>
           <p className="text-sm text-gray-500 mt-1">
-            {doc.lecture.title} · publishing builds one accessible HTML page from every approved file in this lecture.
+            {doc.lecture.title} · publishing builds one accessible HTML page from this file once all its pieces are approved.
           </p>
         </div>
         <span className={`flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold ${latestDone ? "border-blue-300 bg-blue-50 text-blue-800" : "border-gray-300 bg-gray-50 text-gray-700"}`}>
