@@ -147,8 +147,33 @@ function CheckIcon() {
   );
 }
 
-// Small donut chart showing an ADA compliance percentage. Placeholder values only
-// (frontend); a backend would supply the real per-page scores later.
+
+// Accessibility checks for one page's pieces. Each check is something a screen-reader
+// user depends on; the score is the share that pass. Human approval counts, so the
+// score rises as reviewers sign off.
+function adaChecklist(nodes) {
+  const checks = [];
+  const add = (ok, msg) => checks.push({ ok, msg });
+  const content = (n) => n.current_version?.content || "";
+  const extra = (n) => n.current_version?.extra || {};
+  const texts = nodes.filter((n) => n.kind === "text" || n.kind === "heading");
+  if (texts.length) add(texts.some((n) => n.kind === "heading" || /^#{1,6} /m.test(content(n))), "Page has no heading");
+  for (const n of nodes.filter((n) => n.kind === "image" || n.kind === "graph")) {
+    add(content(n).trim().length > 0, "A figure has no alt text");
+    add((extra(n).long_description || "").trim().length > 0, "A figure has no long description");
+  }
+  for (const n of nodes.filter((n) => n.kind === "table" || /^\|.*\|\s*$/m.test(content(n)))) {
+    add(/about this table/i.test(content(n)) || !!extra(n).summary, "A table has no summary");
+  }
+  for (const n of nodes.filter((n) => n.kind === "code")) add(!!extra(n).language, "Code has no language label");
+  const human = ["prof_review", "approved", "exported"];
+  add(nodes.every((n) => human.includes(n.state)), "Not every piece is approved by a person yet");
+  const passed = checks.filter((c) => c.ok).length;
+  return { passed, total: checks.length, percent: checks.length ? Math.round((passed / checks.length) * 100) : 100,
+           missing: [...new Set(checks.filter((c) => !c.ok).map((c) => c.msg))] };
+}
+
+// Small donut chart showing a page's accessibility checklist score.
 function AdaDonut({ percent, label }) {
   const r = 16;
   const c = 2 * Math.PI * r;
@@ -335,15 +360,20 @@ function groupByPage(nodes) {
 }
 
 // One page of the original beside the pieces drafted from it (PIPELINE_REWORK.md R1).
-function PageGroup({ docId, page, total, adaPercent, children }) {
+function PageGroup({ docId, page, total, ada, children }) {
   const [missing, setMissing] = useState(false);
   return (
     <section aria-label={`Page ${page}`} className="grid grid-cols-5 gap-5 items-start">
       <div className="col-span-2 sticky top-4 flex flex-col gap-3">
-        {/* ADA compliance score for this page (placeholder value). */}
-        {adaPercent != null && (
-          <div className="flex items-center gap-3 rounded-xl border border-gray-200 bg-white p-3">
-            <AdaDonut percent={adaPercent} label="ADA compliance" />
+        {/* Accessibility checklist score for this page, computed from its pieces. */}
+        {ada && ada.total > 0 && (
+          <div className="rounded-xl border border-gray-200 bg-white p-3">
+            <AdaDonut percent={ada.percent} label={`ADA checklist · ${ada.passed} of ${ada.total} checks`} />
+            {ada.missing.length > 0 && (
+              <ul className="mt-2 flex flex-col gap-0.5 pl-1 text-xs text-gray-500">
+                {ada.missing.map((m) => <li key={m}>• {m}</li>)}
+              </ul>
+            )}
           </div>
         )}
         <div className="rounded-xl border border-gray-200 bg-white p-3">
@@ -464,14 +494,8 @@ export default function ReviewEditor() {
   const groups = groupByPage(nodes);
   const byPage = isPdf && nodes.length > 0 && groups.every((g) => g.page != null);
   const pageCount = Math.max(0, ...nodes.map((n) => n.source_ref?.page || 0));
-  // Placeholder ADA compliance scores — one per page in the document. Frontend-only
-  // sample values; a backend would provide the real per-page scores later.
-  const adaPageCount = pageCount > 0 ? pageCount : Math.max(1, groups.length);
-  const SAMPLE_ADA = [92, 78, 64, 88, 71, 95, 59, 83];
-  const adaScores = Array.from({ length: adaPageCount }, (_, i) => ({
-    page: i + 1,
-    percent: SAMPLE_ADA[i % SAMPLE_ADA.length],
-  }));
+  // Per-page accessibility checklist, computed from the page's own pieces (not a legal audit).
+  const adaScores = groups.map((g) => ({ page: g.page, ...adaChecklist(g.nodes) }));
   const card = (n) => <NodeCard key={`${n.id}-${n.current_version?.id}-${n.state}`} node={n} role={role} onChanged={refreshAndPoll} />;
 
   const bulkApprove = async () => {
@@ -571,7 +595,7 @@ export default function ReviewEditor() {
           )}
           {byPage
             ? groups.map((g) => (
-                <PageGroup key={`page-${g.page}-${g.nodes[0].id}`} docId={doc.id} page={g.page} total={pageCount} adaPercent={adaScores.find((s) => s.page === g.page)?.percent}>
+                <PageGroup key={`page-${g.page}-${g.nodes[0].id}`} docId={doc.id} page={g.page} total={pageCount} ada={adaScores.find((s) => s.page === g.page)}>
                   {g.nodes.map(card)}
                 </PageGroup>
               ))
